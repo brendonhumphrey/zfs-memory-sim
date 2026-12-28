@@ -1,0 +1,73 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 45942d4..6bd33a3 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -5240,6 +5240,10 @@ spl_maybe_send_large_pressure(uint64_t now, uint64_t minutes, boolean_t full)
+ 	dprintf("SPL: %s: %lld bytes at time %llu\n",
+ 	    __func__, howmuch, now);
+ 
++	printf("ZFSLOG large: %lld MiB, wanted %u, level %u, held %llu MiB\n",
++	    (long long)(howmuch >> 20), (uint32_t)spl_vm_pages_wanted,
++	    (uint32_t)spl_vm_pressure_level,
++	    (unsigned long long)(segkmem_total_mem_allocated >> 20));
+ 	spl_free_set_emergency_pressure(howmuch);
+ 
+ 	return (true);
+@@ -5540,6 +5544,20 @@ spl_free_thread(void *notused)
+ 				if (spl_vm_pages_wanted >
+ 				    spl_vm_page_free_min / 8)
+ 					fast = TRUE;
++				static uint64_t last_log = 0;
++				if (time_now > last_log + hz / 4) {
++					last_log = time_now;
++					printf("ZFSLOG wanted: %u pages, level "
++					    "%u, held %llu MiB: %lld MiB, "
++					    "sending %lld MiB\n",
++					    (uint32_t)spl_vm_pages_wanted,
++					    (uint32_t)spl_vm_pressure_level,
++					    (unsigned long long)
++					    (segkmem_total_mem_allocated >> 20),
++					    (long long)(new_p >> 20),
++					    (long long)
++					    ((-16LL * new_spl_free) >> 20));
++				}
+ 				spl_free_set_pressure_both(-16LL * new_spl_free,
+ 				    fast);
+ 			}
+diff --git a/module/os/macos/zfs/arc_os.c b/module/os/macos/zfs/arc_os.c
+index 1836115..e94c4a2 100644
+--- a/module/os/macos/zfs/arc_os.c
++++ b/module/os/macos/zfs/arc_os.c
+@@ -339,6 +339,11 @@ arc_reclaim_thread(void *unused)
+ 			if (to_free > 0 || manual_pressure != 0) {
+ 
+ 				to_free = MAX(to_free, manual_pressure);
++				if (to_free > (int64_t)(arc_c >> 3))
++					printf("ZFSLOG reclaim: pressure %lld "
++					    "MiB, free %lld MiB\n",
++					    (longlong_t)(manual_pressure >> 20),
++					    (longlong_t)(free_memory >> 20));
+ 
+ 				arc_reduce_target_size(to_free);
+ 
+diff --git a/module/zfs/arc.c b/module/zfs/arc.c
+index bd61756..c22133a 100644
+--- a/module/zfs/arc.c
++++ b/module/zfs/arc.c
+@@ -4770,9 +4770,16 @@ arc_reduce_target_size(uint64_t to_free)
+ 	 */
+ 	uint64_t c = arc_c;
+ 	if (c > arc_c_min) {
++		const uint64_t asked = to_free;
+ 		c = MIN(c, MAX(asize, arc_c_min));
+ 		to_free = MIN(to_free, c - arc_c_min);
+ 		arc_c = c - to_free;
++		if (to_free > c / 8)
++			printf("ZFSLOG arc: asked for %llu MiB, target %llu "
++			    "to %llu MiB, size %llu\n",
++			    (u_longlong_t)(asked >> 20), (u_longlong_t)(c >> 20),
++			    (u_longlong_t)(arc_c >> 20),
++			    (u_longlong_t)(asize >> 20));
+ 	} else {
+ 		to_free = 0;
+ 	}

@@ -1,0 +1,32 @@
+diff --git a/module/os/macos/zfs/arc_os.c b/module/os/macos/zfs/arc_os.c
+index 278ea4c7b..e0d30449f 100644
+--- a/module/os/macos/zfs/arc_os.c
++++ b/module/os/macos/zfs/arc_os.c
+@@ -338,7 +338,26 @@ arc_reclaim_thread(void *unused)
+ 
+ 			if (to_free > 0 || manual_pressure != 0) {
+ 
+-				to_free = MAX(to_free, manual_pressure);
++				/*
++				 * Wait a second between cuts, as arc_reap_cb()
++				 * does.  What we evict takes a while to reach
++				 * XNU, and its pressure level a while to fall;
++				 * cutting again on every pass until then takes
++				 * the ARC down to arc_c_min.  Remember the
++				 * most that was asked for meanwhile.
++				 */
++				static hrtime_t last_cut = 0;
++				static int64_t owed = 0;
++
++				if (last_cut != 0 &&
++				    curtime - last_cut < SEC2NSEC(1)) {
++					owed = MAX(owed, manual_pressure);
++					goto lock_and_sleep;
++				}
++				last_cut = curtime;
++				to_free = MAX(to_free,
++				    MAX(manual_pressure, owed));
++				owed = 0;
+ 				/* what we did in the last second, and why */
+ 				extern _Atomic uint32_t spl_vm_pages_wanted;
+ 				extern _Atomic uint32_t spl_vm_pressure_level;

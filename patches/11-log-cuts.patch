@@ -1,0 +1,45 @@
+diff --git a/module/os/macos/zfs/arc_os.c b/module/os/macos/zfs/arc_os.c
+index e94c4a298..278ea4c7b 100644
+--- a/module/os/macos/zfs/arc_os.c
++++ b/module/os/macos/zfs/arc_os.c
+@@ -339,11 +339,36 @@ arc_reclaim_thread(void *unused)
+ 			if (to_free > 0 || manual_pressure != 0) {
+ 
+ 				to_free = MAX(to_free, manual_pressure);
+-				if (to_free > (int64_t)(arc_c >> 3))
+-					printf("ZFSLOG reclaim: pressure %lld "
+-					    "MiB, free %lld MiB\n",
++				/* what we did in the last second, and why */
++				extern _Atomic uint32_t spl_vm_pages_wanted;
++				extern _Atomic uint32_t spl_vm_pressure_level;
++				extern uint64_t segkmem_total_mem_allocated;
++				static hrtime_t log_from = 0;
++				static uint64_t log_cuts = 0, log_from_c = 0;
++				if (curtime - log_from > SEC2NSEC(1)) {
++					if (log_cuts > 0)
++						printf("ZFSLOG cuts: %llu, "
++						    "target %llu to %llu MiB\n",
++						    (u_longlong_t)log_cuts,
++						    (u_longlong_t)
++						    (log_from_c >> 20),
++						    (u_longlong_t)(arc_c >> 20));
++					printf("ZFSLOG cut: %lld MiB, pressure "
++					    "%lld, spl_free %lld, level %u, "
++					    "wanted %u, held %llu MiB\n",
++					    (longlong_t)(to_free >> 20),
+ 					    (longlong_t)(manual_pressure >> 20),
+-					    (longlong_t)(free_memory >> 20));
++					    (longlong_t)
++					    (spl_free_wrapper() >> 20),
++					    (uint32_t)spl_vm_pressure_level,
++					    (uint32_t)spl_vm_pages_wanted,
++					    (u_longlong_t)
++					    (segkmem_total_mem_allocated >> 20));
++					log_from = curtime;
++					log_from_c = arc_c;
++					log_cuts = 0;
++				}
++				log_cuts++;
+ 
+ 				arc_reduce_target_size(to_free);
+ 

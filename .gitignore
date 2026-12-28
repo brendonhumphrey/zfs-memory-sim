@@ -1,0 +1,8 @@
+/build*/
+/openzfs-fork/
+/variants/
+/kext/
+/share/
+__pycache__/
+# Huge, and they list every process on the machine
+/results/**/spindump*.txt

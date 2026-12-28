@@ -1,0 +1,2 @@
+#define TARGET_OS_OSX 1
+#define TARGET_CPU_ARM64 1

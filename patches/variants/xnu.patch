@@ -1,0 +1,67 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 4ba6e43..f7af57a 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -5458,16 +5458,20 @@ spl_free_thread(void *notused)
+ 		boolean_t memory_equilibrium = false;
+ 		const uint64_t five_minutes = 300ULL;
+ 		const uint64_t one_minute = 60ULL;
+-		uint64_t last_xat_alloc_seconds = spl_xat_lastalloc;
+-		uint64_t last_xat_free_seconds = spl_xat_lastfree;
+-
+-		if (last_xat_alloc_seconds + five_minutes > time_now_seconds &&
+-		    last_xat_free_seconds + five_minutes > time_now_seconds) {
+-			if (last_disequilibrium + one_minute >
+-			    time_now_seconds) {
++		/*
++		 * spl_xat_last{alloc,free} are gethrtime() nanoseconds, which
++		 * don't count from the same moment as zfs_lbolt(), so compare
++		 * them on their own clock.
++		 */
++		time_now_seconds = NSEC2SEC(gethrtime());
++		uint64_t last_xat_alloc_seconds = NSEC2SEC(spl_xat_lastalloc);
++		uint64_t last_xat_free_seconds = NSEC2SEC(spl_xat_lastfree);
++
++		if (last_xat_alloc_seconds + five_minutes < time_now_seconds &&
++		    last_xat_free_seconds + five_minutes < time_now_seconds) {
++			if (last_disequilibrium + one_minute <
++			    time_now_seconds)
+ 				memory_equilibrium = true;
+-				last_disequilibrium = 0;
+-			}
+ 		} else {
+ 			last_disequilibrium = time_now_seconds;
+ 		}
+@@ -5569,8 +5573,30 @@ spl_free_thread(void *notused)
+ 		 * and arc reap.
+ 		 */
+ 
+-		if (!reserve_low || early_lots_free || memory_equilibrium ||
+-		    just_alloced) {
++		/*
++		 * None of these is a reason to ignore XNU when it says that
++		 * the whole system is short: they describe our own arenas.
++		 */
++		const boolean_t xnu_pressure = spl_vm_pressure_level > 0 &&
++		    spl_vm_pressure_level != MAGIC_PRESSURE_UNAVAILABLE;
++
++		extern uint64_t trace_passes, trace_low, trace_cancel;
++		extern uint64_t trace_just_alloced, trace_equilibrium;
++		extern uint64_t trace_reserve, trace_lots_free;
++		trace_passes++;
++		if (lowmem || emergency_lowmem) {
++			trace_low++;
++			if (!xnu_pressure && (!reserve_low || early_lots_free ||
++			    memory_equilibrium || just_alloced))
++				trace_cancel++;
++			trace_just_alloced += just_alloced;
++			trace_equilibrium += memory_equilibrium;
++			trace_reserve += !reserve_low;
++			trace_lots_free += early_lots_free;
++		}
++
++		if (!xnu_pressure && (!reserve_low || early_lots_free ||
++		    memory_equilibrium || just_alloced)) {
+ 			lowmem = false;
+ 			emergency_lowmem = false;
+ 			spl_free_fast_pressure = FALSE;

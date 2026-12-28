@@ -1,0 +1,52 @@
+diff --git a/module/zfs/arc.c b/module/zfs/arc.c
+index c22133a98..4f0ee9f97 100644
+--- a/module/zfs/arc.c
++++ b/module/zfs/arc.c
+@@ -4771,9 +4771,47 @@ arc_reduce_target_size(uint64_t to_free)
+ 	uint64_t c = arc_c;
+ 	if (c > arc_c_min) {
+ 		const uint64_t asked = to_free;
++		const uint64_t log_c = c;
+ 		c = MIN(c, MAX(asize, arc_c_min));
+ 		to_free = MIN(to_free, c - arc_c_min);
+ 		arc_c = c - to_free;
++		/*
++		 * Per caller: cuts asked for, and what the target lost merely
++		 * by being brought down to the ARC's present size.  Callers
++		 * are shown as distances from this function.
++		 */
++		static struct { int32_t who; uint32_t n; uint64_t cut, clamp; }
++		    log_by[4];
++		static hrtime_t log_t = 0;
++		const int32_t who =
++		    (int32_t)((uint32_t)(uintptr_t)__builtin_return_address(0) -
++		    (uint32_t)(uintptr_t)&arc_reduce_target_size);
++		const hrtime_t log_now = gethrtime();
++		if (log_now - log_t > SEC2NSEC(1)) {
++			for (int i = 0; i < 4; i++) {
++				if ((log_by[i].cut + log_by[i].clamp) >> 24)
++					printf("ZFSLOG by %d: %u cuts, %llu "
++					    "MiB, and %llu MiB by size, ended "
++					    "%lld ms ago\n", log_by[i].who,
++					    log_by[i].n, (u_longlong_t)
++					    (log_by[i].cut >> 20),
++					    (u_longlong_t)
++					    (log_by[i].clamp >> 20),
++					    (longlong_t)NSEC2MSEC(log_now -
++					    log_t - SEC2NSEC(1)));
++				memset(&log_by[i], 0, sizeof (log_by[i]));
++			}
++			log_t = log_now;
++		}
++		for (int i = 0; i < 4; i++) {
++			if (log_by[i].n == 0 || log_by[i].who == who) {
++				log_by[i].who = who;
++				log_by[i].n++;
++				log_by[i].cut += to_free;
++				log_by[i].clamp += log_c - c;
++				break;
++			}
++		}
+ 		if (to_free > c / 8)
+ 			printf("ZFSLOG arc: asked for %llu MiB, target %llu "
+ 			    "to %llu MiB, size %llu\n",

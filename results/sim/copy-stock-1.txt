@@ -1,0 +1,33 @@
+s-stock: load copy, 8 GiB RAM, walk limit 1000, seed 1; 271 MiB held at startup
+VM before: arc 900 held 1467 | arc mean 1281 min 900 max 1379 | held mean 1931 max 1975
+VM held under 1200 MiB after -1.0 s, 1959 MiB from 25 s on | longest gap 0.5 s, 0.0 s in gaps over 2 | raised level 0.0 s of 110 | ARC collapses 0 | rounds 0
+VM swapped 0 MiB; ZFS and others waited for pages 4 times, 0.0 s in all
+
+4825 blocks/s, 4104675 allocator calls/s, 0 failed
+
+  latency, ns               count     mean      p50      p99     p99.9        max
+  alloc  abd_chunk         1690731    22505       43     3327     22527 1067238167
+  free   abd_chunk         1666298       42       43      175       447      61041
+  alloc  zio_buf            979534      135       87      479      8191     139708
+  free   zio_buf            977601       57       43      255      3327     276625
+  alloc  small           225423174       36       43       87       255     446000
+  free   small           225441804       36       43       87       175    8448916
+
+  lock hold, ns             count     mean      p50      p99     p99.9        max
+         bucket_heap          2088      399       87      767      6143     555708
+                        contended 2, waited 0.0 ms
+         heap                 1985      399       87      639      5119     547458
+                        contended 0, waited 0.0 ms
+         abd_cache           49706      168       43      575      3071    3269334
+                        contended 322, waited 0.5 ms
+         bucket_131072        1323      392       87     2303     13311     289167
+                        contended 1, waited 0.0 ms
+
+  XNU: 8494 allocs, 848 frees, 0 failed; map lock busy 0%, queued 21 ms
+  held: shared 683 MiB, private 1288 MiB, peak 1974 MiB; on average 1972 MiB for 1304 MiB in the ARC
+  average MiB: live objects 1616, idle in the depot 188, free inside slabs 0, slabs in all 1807
+  bucket_heap: 539 MiB in use of 539, up to 0 free segments, longest list 0
+  free-list steps 16, gave up 0; vba slow path 0 of 4079; ARC shrinks 0, evictions 528773
+  timeouts left after teardown: 0
+  after teardown XNU still counts 0 KiB
+exit 0

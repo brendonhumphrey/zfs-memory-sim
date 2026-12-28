@@ -1,0 +1,16 @@
+diff --git a/crates/ambrosia/src/kext.rs b/crates/ambrosia/src/kext.rs
+--- a/crates/ambrosia/src/kext.rs
++++ b/crates/ambrosia/src/kext.rs
+@@ -582,6 +582,12 @@ fn find_symbol(
+         let e = symoff + 16 * i;
+         let strx = u32_at(d, e)? as usize;
+         let value = u64_at(d, e + 8)?;
++        // A kext with debugging symbols names it twice: N_STAB marks the
++        // debugger's entry, whose value is 0.
++        const N_STAB: u32 = 0xe0;
++        if u32_at(d, e + 4)? & N_STAB != 0 {
++            continue;
++        }
+         if cstr_at(d, stroff + strx)? == want {
+             return Ok(Some(value));
+         }

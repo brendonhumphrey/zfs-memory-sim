@@ -1,0 +1,115 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index ae07a6242..f8679a9ad 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -797,6 +797,7 @@ extern uint64_t spl_vmem_conditional_alloc_deny;
+ extern uint64_t spl_vmem_conditional_alloc_deny_bytes;
+ 
+ extern uint64_t spl_xat_pressured;
++extern uint64_t spl_xnu_nosleep_refused;
+ extern uint64_t spl_xat_lastalloc;
+ extern uint64_t spl_xat_lastfree;
+ extern uint64_t spl_xat_sleep;
+@@ -885,6 +886,7 @@ typedef struct spl_stats {
+ 	kstat_named_t spl_vmem_conditional_alloc_deny_bytes;
+ 
+ 	kstat_named_t spl_xat_pressured;
++	kstat_named_t spl_xnu_nosleep_refused;
+ 	kstat_named_t spl_xat_lastalloc;
+ 	kstat_named_t spl_xat_lastfree;
+ 	kstat_named_t spl_xat_sleep;
+@@ -993,6 +995,7 @@ static spl_stats_t spl_stats = {
+ 	{"vmem_conditional_alloc_deny_bytes", KSTAT_DATA_UINT64},
+ 
+ 	{"spl_xat_pressured", KSTAT_DATA_UINT64},
++	{"spl_xnu_nosleep_refused", KSTAT_DATA_UINT64},
+ 	{"spl_xat_lastalloc", KSTAT_DATA_UINT64},
+ 	{"spl_xat_lastfree", KSTAT_DATA_UINT64},
+ 	{"spl_xat_sleep", KSTAT_DATA_UINT64},
+@@ -6328,6 +6331,8 @@ spl_kstat_update(kstat_t *ksp, int rw)
+ 		    spl_vmem_conditional_alloc_deny_bytes;
+ 
+ 		ks->spl_xat_pressured.value.ui64 = spl_xat_pressured;
++		ks->spl_xnu_nosleep_refused.value.ui64 =
++		    spl_xnu_nosleep_refused;
+ 		ks->spl_xat_lastalloc.value.ui64 = spl_xat_lastalloc;
+ 		ks->spl_xat_lastfree.value.ui64 = spl_xat_lastfree;
+ 		ks->spl_xat_sleep.value.ui64 = spl_xat_sleep;
+diff --git a/module/os/macos/spl/spl-seg_kmem.c b/module/os/macos/spl/spl-seg_kmem.c
+index b1f0ba7cd..26b30ecb9 100644
+--- a/module/os/macos/spl/spl-seg_kmem.c
++++ b/module/os/macos/spl/spl-seg_kmem.c
+@@ -355,6 +355,10 @@ abd_data_import(vmem_t *vmp, size_t size, int vmflag)
+ 			return (NULL);
+ 		}
+ 
++		extern boolean_t spl_xnu_alloc_would_wait(int);
++		if (spl_xnu_alloc_would_wait(vmflag))
++			return (NULL);
++
+ 		abd_data_throttle(size, vmflag);
+ 
+ 		void *p = IOMallocData(size);
+diff --git a/module/os/macos/spl/spl-vmem.c b/module/os/macos/spl/spl-vmem.c
+index 577c0360a..ec5e19e12 100644
+--- a/module/os/macos/spl/spl-vmem.c
++++ b/module/os/macos/spl/spl-vmem.c
+@@ -332,6 +332,9 @@ static vmem_t *spl_default_arena_parent; // dummy arena as a placeholder
+ #define	VMEM_BUCKET_HIBIT 24
+ static vmem_t *vmem_bucket_arena[VMEM_BUCKETS];
+ vmem_t *spl_heap_arena;
++extern kern_return_t mach_vm_pressure_monitor(boolean_t, unsigned int,
++    unsigned int *, unsigned int *);
++
+ static void *spl_heap_arena_initial_alloc;
+ static size_t spl_heap_arena_initial_alloc_size = 0;
+ #define	NUMBER_OF_ARENAS_IN_VMEM_INIT 21
+@@ -2803,12 +2806,38 @@ vmem_bucket_wake_all_waiters(void)
+ 	mutex_exit(&spl_heap_arena->vm_lock);
+ }
+ 
++/*
++ * IOMallocAligned() and IOMallocData() have no "don't wait" flag: when XNU is
++ * out of free pages they sleep in VM_PAGE_WAIT() until some turn up.  Callers
++ * who said VM_NOSLEEP may be the ones who have to free those pages (kmem
++ * allocates empty magazines that way in order to free buffers), so fail them
++ * here while XNU wants pages, rather than let them wait.
++ */
++uint64_t spl_xnu_nosleep_refused = 0;
++
++boolean_t
++spl_xnu_alloc_would_wait(int vmflag)
++{
++	unsigned int reclaimed = 0, wanted = 0;
++
++	if ((vmflag & (VM_NOSLEEP | VM_ABORT)) == 0 || (vmflag & VM_PANIC))
++		return (B_FALSE);
++	if (mach_vm_pressure_monitor(FALSE, 0, &reclaimed, &wanted) !=
++	    KERN_SUCCESS || wanted == 0)
++		return (B_FALSE);
++	atomic_inc_64(&spl_xnu_nosleep_refused);
++	return (B_TRUE);
++}
++
+ static void *
+ xnu_alloc_throttled(vmem_t *bvmp, size_t size, int vmflag)
+ {
+ 	static volatile _Atomic uint64_t fail_at = 0;
+ 	static volatile _Atomic int16_t success_ct = 0;
+ 
++	if (spl_xnu_alloc_would_wait(vmflag))
++		return (NULL);
++
+ 	void *p =  spl_vmem_malloc_unconditionally_unlocked(size);
+ 
+ 	if (p != NULL) {
+@@ -3442,6 +3471,9 @@ static inline void *
+ spl_vmem_default_alloc(vmem_t *vmp, size_t size, int vmflags)
+ {
+ 	extern void *osif_malloc(uint64_t);
++
++	if (spl_xnu_alloc_would_wait(vmflags))
++		return (NULL);
+ 	return (osif_malloc(size));
+ }
+ 

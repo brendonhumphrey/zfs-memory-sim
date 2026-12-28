@@ -1,0 +1,19 @@
+diff --git a/module/os/macos/spl/spl-osx.c b/module/os/macos/spl/spl-osx.c
+index 27a6464cd..6883f4b2f 100644
+--- a/module/os/macos/spl/spl-osx.c
++++ b/module/os/macos/spl/spl-osx.c
+@@ -706,8 +706,12 @@ spl_start(kmod_info_t *ki, void *d)
+ 		 * are each 2/7 of physical memory, but we want to be good
+ 		 * neighbours and only use 1/7 of each
+ 		 */
+-		spl_data_private_memory = spl_real_total_memory / 7;
+-		spl_data_shared_memory = spl_real_total_memory / 7;
++		/*
++		 * A trial: half of RAM in all, as before October 2026.  Close
++		 * to the size of both maps, so for test VMs only.
++		 */
++		spl_data_private_memory = spl_real_total_memory / 4;
++		spl_data_shared_memory = spl_real_total_memory * 5 / 16;
+ 	} else {
+ 		spl_data_private_memory = 0;
+ 		spl_data_shared_memory = spl_real_total_memory / 7;

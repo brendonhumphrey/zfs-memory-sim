@@ -1,0 +1,35 @@
+s-stock: load copy, 8 GiB RAM, walk limit 1000, seed 1; 271 MiB held at startup
+VM before: arc 900 held 1552 | arc mean 697 min 120 max 2210 | held mean 2663 max 3035
+VM held under 1200 MiB after -1.0 s, 2605 MiB from 25 s on | longest gap 0.5 s, 0.0 s in gaps over 2 | raised level 70.0 s of 110 | ARC collapses 8 | rounds 0
+VM swapped 0 MiB; ZFS and others waited for pages 49 times, 0.0 s in all
+
+5694 blocks/s, 4228081 allocator calls/s, 0 failed
+
+  latency, ns               count     mean      p50      p99     p99.9        max
+  alloc  abd_chunk         1994057      959       43    15359     49151     928166
+  free   abd_chunk         2040259       57       43      175      2815     333167
+  alloc  zio_buf           1105290      223       87     3071     22527     532000
+  free   zio_buf           1109211       57       43      255      3327      30959
+  alloc  small           231736897       36       43       87       255     956417
+  free   small           231688565       35       43       87       175     441667
+
+  lock hold, ns             count     mean      p50      p99     p99.9        max
+         bucket_heap          7504      221       43      639      5119     871000
+                        contended 2, waited 0.0 ms
+         heap                 7316      198       43      575      4607     768125
+                        contended 2, waited 0.0 ms
+         abd_cache          742730      196      175      767      5119    5133542
+                        contended 4288, waited 10.3 ms
+         bucket_65536         2226      244       43      767      5119     288500
+                        contended 0, waited 0.0 ms
+         bucket_131072        4263      289       43      831      5631     722916
+                        contended 5, waited 0.0 ms
+
+  XNU: 81877 allocs, 60218 frees, 0 failed; map lock busy 1%, queued 194 ms
+  held: shared 946 MiB, private 2061 MiB, peak 3035 MiB; on average 3007 MiB for 127 MiB in the ARC
+  average MiB: live objects 576, idle in the depot 2254, free inside slabs 0, slabs in all 2833
+  bucket_heap: 801 MiB in use of 802, up to 5 free segments, longest list 10
+  free-list steps 95, gave up 0; vba slow path 0 of 6663; ARC shrinks 0, evictions 647569
+  timeouts left after teardown: 0
+  after teardown XNU still counts 262140 KiB
+exit 0

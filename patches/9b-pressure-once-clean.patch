@@ -1,0 +1,14 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 45942d4be..30429b57e 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -5540,8 +5540,7 @@ spl_free_thread(void *notused)
+ 				if (spl_vm_pages_wanted >
+ 				    spl_vm_page_free_min / 8)
+ 					fast = TRUE;
+-				spl_free_set_pressure_both(-16LL * new_spl_free,
+-				    fast);
++				spl_free_set_pressure_both(new_p, fast);
+ 			}
+ 			last_disequilibrium = time_now_seconds;
+ 		} else if (spl_vm_pages_wanted > 0) {

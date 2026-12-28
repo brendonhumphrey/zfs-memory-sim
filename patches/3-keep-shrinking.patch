@@ -1,0 +1,18 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 71446e2..c4baeda 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -5713,6 +5713,13 @@ spl_free_thread(void *notused)
+ 			}
+ 		}
+ 
++		/*
++		 * XNU often reports pressure without wanting any pages.  The
++		 * ARC only shrinks when this is negative, so make it so.
++		 */
++		if (xnu_pressure && new_spl_free >= 0LL)
++			new_spl_free = -1024LL;
++
+ 		// NOW set spl_free from calculated new_spl_free
+ 		spl_free = new_spl_free;
+ 		// the direct equivalent of :

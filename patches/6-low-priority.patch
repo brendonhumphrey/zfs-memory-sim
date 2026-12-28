@@ -1,0 +1,20 @@
+diff --git a/include/os/macos/spl/sys/sysmacros.h b/include/os/macos/spl/sys/sysmacros.h
+index 84c4d0f..f07760c 100644
+--- a/include/os/macos/spl/sys/sysmacros.h
++++ b/include/os/macos/spl/sys/sysmacros.h
+@@ -121,10 +121,11 @@ extern unsigned int num_ecores;
+  * system load, thread activity, and other macOS scheduler factors.
+  */
+ 
+-#define	minclsyspri  64 /* MINPRI_RESERVED */
+-#define	defclsyspri  70 /* midpoint */
+-#define	maxclsyspri  75 /* BASEPRI_GRAPHICS -1 */
+-#define	wtqclsyspri  72 /* between max and def */
++/* A trial: all below BASEPRI_FOREGROUND, 47, the app in front. */
++#define	minclsyspri  31 /* BASEPRI_DEFAULT */
++#define	defclsyspri  40
++#define	maxclsyspri  45
++#define	wtqclsyspri  31 /* the CPU-heavy writes */
+ 
+ /*
+  * taskqs for scrubs can be lower-priority, and are better that way for wide

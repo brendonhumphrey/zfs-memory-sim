@@ -1,0 +1,22 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index c4baedad2..ae07a6242 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -4734,7 +4734,7 @@ kmem_cache_init(int pass, int use_large_pages)
+ 		kmem_va_arena = vmem_create(KMEM_VA_PREFIX,
+ 		    NULL, 0, PAGESIZE,
+ 		    vmem_alloc_impl, vmem_free_impl, heap_arena,
+-		    2 * PAGESIZE, VM_SLEEP);
++		    2 * PAGESIZE, VM_SLEEP | VMC_NO_QCACHE);
+ 
+ 		kmem_default_arena = vmem_create("kmem_default",
+ 		    NULL, 0, PAGESIZE,
+@@ -4760,7 +4760,7 @@ kmem_cache_init(int pass, int use_large_pages)
+ 			kvc->kvc_va = vmem_create(vname,
+ 			    NULL, 0, PAGESIZE,
+ 			    vmem_alloc_impl, vmem_free_impl, heap_arena,
+-			    2 * PAGESIZE, VM_SLEEP);
++			    2 * PAGESIZE, VM_SLEEP | VMC_NO_QCACHE);
+ 
+ 			(void) snprintf(vname, sizeof (vname), "kmem_%s",
+ 			    kvc->kvc_name);

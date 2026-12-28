@@ -1,0 +1,26 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 7717bd881..0ac7e0c19 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -5696,6 +5696,21 @@ spl_free_thread(void *notused)
+ 				new_spl_free = -1024LL;
+ 		}
+ 
++		/*
++		 * XNU can stay at its first raised level for seconds after it
++		 * has all the pages it wants.  Starting from zero then, we
++		 * look short of memory for no reason, and the ARC gives up a
++		 * little on every pass until none is left.  Hold still
++		 * instead: too little to grow on, enough not to shrink.
++		 */
++		if (spl_vm_pressure_level == 1 && spl_vm_pages_wanted == 0 &&
++		    spl_free_manual_pressure <= 0 &&
++		    segkmem_total_mem_allocated < spl_total_memory) {
++			const int64_t hold = spl_total_memory >> 6;
++			if (new_spl_free < hold)
++				new_spl_free = hold;
++		}
++
+ 		boolean_t spl_free_is_negative = false;
+ 
+ 		if (new_spl_free < 0LL) {

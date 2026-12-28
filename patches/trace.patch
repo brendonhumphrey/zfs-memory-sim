@@ -1,0 +1,26 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 4ba6e43..ab6f50f 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -5569,6 +5569,21 @@ spl_free_thread(void *notused)
+ 		 * and arc reap.
+ 		 */
+ 
++		extern uint64_t trace_passes, trace_low, trace_cancel;
++		extern uint64_t trace_just_alloced, trace_equilibrium;
++		extern uint64_t trace_reserve, trace_lots_free;
++		trace_passes++;
++		if (lowmem || emergency_lowmem) {
++			trace_low++;
++			if (!reserve_low || early_lots_free ||
++			    memory_equilibrium || just_alloced)
++				trace_cancel++;
++			trace_just_alloced += just_alloced;
++			trace_equilibrium += memory_equilibrium;
++			trace_reserve += !reserve_low;
++			trace_lots_free += early_lots_free;
++		}
++
+ 		if (!reserve_low || early_lots_free || memory_equilibrium ||
+ 		    just_alloced) {
+ 			lowmem = false;
