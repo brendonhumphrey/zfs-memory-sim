@@ -1,0 +1,1 @@
+kstat.spl.misc.spl_misc.kmem_reap_interval_ms: 1000 -> 15000

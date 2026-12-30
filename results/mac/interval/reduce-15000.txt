@@ -1,0 +1,74 @@
+
+arc_reduce_target_size: 240
+kmem_depot_ws_reap: 1902
+spl_free_set_pressure_additive: 2441
+kmem_depot_ws_reap, CPU ms: 16
+
+spl_free_set_pressure_additive: 2 times, 65536 bytes on average
+org.openzfsonosx.zfs`abd_data_release+0x49
+org.openzfsonosx.zfs`wrapped_vmem_alloc_impl+0xb2
+org.openzfsonosx.zfs`kmem_cache_alloc+0x335
+org.openzfsonosx.zfs`abd_alloc_chunks+0x3b
+org.openzfsonosx.zfs`abd_alloc+0x7e
+org.openzfsonosx.zfs`arc_hdr_alloc_abd+0x84
+org.openzfsonosx.zfs`arc_read+0x470
+org.openzfsonosx.zfs`dbuf_issue_final_prefetch+0x7d
+
+spl_free_set_pressure_additive: 20 times, 65536 bytes on average
+org.openzfsonosx.zfs`abd_data_release+0x49
+org.openzfsonosx.zfs`wrapped_vmem_alloc_impl+0xb2
+org.openzfsonosx.zfs`kmem_cache_alloc+0x335
+org.openzfsonosx.zfs`abd_alloc_chunks+0x3b
+org.openzfsonosx.zfs`abd_alloc+0x7e
+org.openzfsonosx.zfs`arc_hdr_alloc_abd+0x84
+org.openzfsonosx.zfs`arc_read+0x470
+org.openzfsonosx.zfs`dbuf_read+0x941
+
+spl_free_set_pressure_additive: 46 times, 65536 bytes on average
+org.openzfsonosx.zfs`abd_data_import+0x5c
+org.openzfsonosx.zfs`wrapped_vmem_alloc_impl+0xb2
+org.openzfsonosx.zfs`kmem_cache_alloc+0x335
+org.openzfsonosx.zfs`abd_alloc_chunks+0x3b
+org.openzfsonosx.zfs`abd_alloc+0x7e
+org.openzfsonosx.zfs`arc_hdr_alloc_abd+0x84
+org.openzfsonosx.zfs`arc_read+0x470
+org.openzfsonosx.zfs`dbuf_read+0x941
+
+arc_reduce_target_size: 115 times, 748330 bytes on average
+org.openzfsonosx.zfs`arc_reclaim_thread+0x3bd
+kernel`call_continuation+0x2e
+
+arc_reduce_target_size: 125 times, 1111800 bytes on average
+org.openzfsonosx.zfs`arc_reclaim_thread+0x127
+kernel`call_continuation+0x2e
+
+spl_free_set_pressure_additive: 270 times, 65536 bytes on average
+org.openzfsonosx.zfs`abd_data_import+0x5c
+org.openzfsonosx.zfs`wrapped_vmem_alloc_impl+0xb2
+org.openzfsonosx.zfs`kmem_cache_alloc+0x335
+org.openzfsonosx.zfs`abd_alloc_chunks+0x3b
+org.openzfsonosx.zfs`abd_alloc+0x7e
+org.openzfsonosx.zfs`arc_hdr_alloc_abd+0x84
+org.openzfsonosx.zfs`arc_read+0x470
+org.openzfsonosx.zfs`dbuf_issue_final_prefetch+0x7d
+
+spl_free_set_pressure_additive: 802 times, 65536 bytes on average
+org.openzfsonosx.zfs`abd_data_release+0x49
+org.openzfsonosx.zfs`wrapped_vmem_alloc_impl+0xb2
+org.openzfsonosx.zfs`kmem_cache_alloc+0x335
+org.openzfsonosx.zfs`abd_alloc_chunks+0x3b
+org.openzfsonosx.zfs`abd_alloc+0x7e
+org.openzfsonosx.zfs`arc_hdr_alloc_abd+0x84
+org.openzfsonosx.zfs`arc_write_ready+0x436
+org.openzfsonosx.zfs`zio_ready+0xc7
+
+spl_free_set_pressure_additive: 1301 times, 65536 bytes on average
+org.openzfsonosx.zfs`abd_data_import+0x5c
+org.openzfsonosx.zfs`wrapped_vmem_alloc_impl+0xb2
+org.openzfsonosx.zfs`kmem_cache_alloc+0x335
+org.openzfsonosx.zfs`abd_alloc_chunks+0x3b
+org.openzfsonosx.zfs`abd_alloc+0x7e
+org.openzfsonosx.zfs`arc_hdr_alloc_abd+0x84
+org.openzfsonosx.zfs`arc_write_ready+0x436
+org.openzfsonosx.zfs`zio_ready+0xc7
+

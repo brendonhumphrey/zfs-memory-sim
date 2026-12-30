@@ -111,6 +111,128 @@ checks for it.
     sudo mac/load.sh OUTDIR [trace]     # needs the kext, a pool called spltest,
     tools/real.py OUTDIR                # and tools/record.c built as mac/record
 
+## Memory pressure on the same Mac
+
+`mac/pressure.sh` keeps the pool busy, reading and writing, while four programs
+take 10, 14 or 20 GB between them and let go, two or three times over. The
+`freeze` load does the same here (`-m 16 -A 1360,2170,2140 -C 330 -j 2 -w 25
+-N 14000,3,3`). Runs: 10 GB twice, 14 GB four times, 20 GB once on the mini;
+two, one and one in the simulator. Nothing panicked, and the pool stayed healthy.
+
+| | mini | simulator |
+|---|---|---|
+| ARC falls to | 121 to 123 MiB | 123 to 124 MiB |
+| most pages XNU wants | 3,320 to 3,405 | 3,066 to 3,098 |
+| from the ARC's collapse until held is under 2,500 MiB: 10 GB | 15.4, 20.2 s | 19.8, 19.5 s |
+| the same, 14 GB | 26.6 to 28.0 s | 15.0 s |
+| the same, 20 GB | 29.7 s | 19.5 s |
+| time at a raised level: 10 GB | 14.0, 11.7 s | 13.8, 13.8 s |
+| the same, 14 GB | 18.7 to 21.9 s | 23.0 s |
+| the same, 20 GB | 21.1 s | 27.8 s |
+| longest pause | 1.4 to 1.7 s | 5.3 to 6.5 s |
+
+**Where the memory is** (14 GB, MiB, `tools/where.py`):
+
+| | held | ARC | in magazines | free inside slabs | free in ABD spans |
+|---|---|---|---|---|---|
+| 8 s into the squeeze | 3,147 | 210 | 2,662 | 5 | 0 |
+| 28 s | 3,131 | 344 | 2,503 | 7 | 0 |
+| just after memory went back | 2,240 | 323 | 284 | 19 | 1,362 |
+
+- First it's **return**. The ARC empties at once, but the chunks stay in the
+  magazines for 15 to 30 s, while the Mac swaps out 1 to 24 GiB.
+- Then it's **fragmentation in vmem**. When the magazines do empty, over 80% of
+  the arena's 64K spans is free, but the spans can't go back while any chunk in
+  them is in use. That lasted about 10 s, until the ARC grew into them again.
+  In all seven runs the private map stayed at 1,015 to 1,657 MiB with 180 to 360
+  in the ARC; the free part was measured in one of them.
+- Few of the waits for a page are the SPL's own: 83 `vm_page_wait()` calls under
+  its calls into XNU, and 197,530 elsewhere (one run, `mac/alloc.d`).
+
+The simulator is good for the collapse, how much is stuck and time at a raised
+level. It returns memory too soon at 14 and 20 GB, and its pauses are three to
+four times too long. No run was made without ZFS, so the mini's pauses can't be
+blamed on it.
+
+![First the magazines hold it, then fragmented spans do](docs/observations/2-where-the-memory-is.png)
+
+    sudo mac/pressure.sh OUTDIR MIB ROUNDS HOLD_S [trace]   # and mac/hog
+    tools/pressure.py [-s] OUTDIR
+
+## Reaping sooner on the same Mac
+
+`kmem_reap_interval` is 15 s, and a magazine goes back once it has been idle for
+a whole interval, so memory takes one to two of them to leave.
+`patches/14-reap-interval.patch` makes it a kstat, `kmem_reap_interval_ms` (500 to
+60,000), and counts the bytes returned. The kext is `f32ce21fb` with only that.
+14 GB of pressure, two runs each; and the same IO with no pressure, five each.
+
+![Memory held and the ARC at 15, 5 and 1 s](docs/observations/1-reap-interval.png)
+
+| | 15 s | 5 s | 1 s |
+|---|---|---|---|
+| **14 GB taken three times** | | | |
+| from the ARC's collapse until 500 MiB is back | 16.7, 26.9 s | 7.8, 8.2 s | 1.6, 2.1 s |
+| least held | 2,517, 2,533 MiB | 1,057, 1,231 MiB | 819, 760 MiB |
+| swapped out | 17.6, 13.5 GB | 10.1, 9.6 GB | 9.3, 8.3 GB |
+| time at a raised level | 17.8, 17.9 s | 16.1, 16.3 s | 15.5, 15.6 s |
+| longest pause | 1.6, 1.6 s | 1.6, 1.8 s | 1.8, 1.9 s |
+| **No pressure** | | | |
+| ARC, on average | 2,399 to 2,513 MiB | 2,298 to 2,515 MiB | 1,634 to 2,063 MiB |
+| `kernel_task` CPU, two runs | 37.4, 38.4 s | 38.5, 42.7 s | 44.0, 46.7 s |
+
+- **5 s gets most of the gain for little cost.** 1 s costs about a fifth more
+  kernel CPU, and a fifth to a third of the ARC when nobody wants the memory.
+- It doesn't shorten the pauses, and it leaves the fragmentation: just after the
+  magazines emptied, 1,462 MiB (5 s) and 988 (1 s) of the ABD arena was free but
+  couldn't go back.
+- **Why the ARC shrinks at 1 s.** ABD memory sits at the private map's
+  limit (2,340 MiB) in ordinary use, and above it `abd_data_release()` calls
+  `spl_free_set_pressure_additive()` for each span it frees. So reaping asks the
+  ARC to shrink: 2,016 of 5,800 such requests came from the reaper at 1 s, 8 of
+  2,658 at 5 s and none at 15 s (`mac/reduce.d`). `arc_reduce_target_size()`
+  then cuts the target to the ARC's present size, however little was asked for.
+  Without that call it doesn't happen: see below.
+- The reads were sequential and larger than the ARC, so hit rates (74% to 76%)
+  say nothing about what a smaller ARC costs a real workload.
+
+**The simulator** (`-I MS`) has the direction right under pressure: 13.9, 2.8 and
+1.5 s, and 11.6, 10.0 and 9.2 GB swapped. It's too quick at 5 s, and at 15 s it
+holds 1,423 MiB at least where the mini holds 2,500. With no pressure it shows no
+loss of ARC at 1 s (2,622 MiB against 2,640), so it would have passed 1 s as safe.
+
+### Without the request on release
+
+`patches/15-release-pressure.patch`, on top of 14, makes that call a kstat,
+`abd_release_pressure`: 1 as now, 0 to leave it out. Same kext, same boot, by
+turns, all at 1 s:
+
+![The ARC with no pressure, with and without the call](docs/observations/3-arc-without-pressure.png)
+
+| | 1 (as now) | 0 |
+|---|---|---|
+| ARC with no pressure, on average | 1,661, 2,029 MiB | 2,491, 2,493 MiB |
+| `kernel_task` CPU | 46.3, 43.3 s | 44.7, 40.7 s |
+| 14 GB: until 500 MiB is back | 2.1, 1.4 s | 1.5, 2.3, 1.9 s |
+| 14 GB: least held | 896, 759 MiB | 936, 763, 673 MiB |
+| 14 GB: swapped out | 9.9, 9.8 GB | 11.7, 11.0, 10.1 GB |
+
+- The ARC is back to its size at 15 s, and the private map stayed under its
+  ceiling with no waits in `abd_data_throttle()`. Imports still ask.
+- The extra CPU of reaping every second mostly stays.
+- Swapping is probably no different. It fell from run to run whatever the
+  setting: 11.7 and 11.0 GB (0), then by turns 9.9 (1), 10.1 (0) and 9.8 (1).
+- Not tried: 0 at 5 or 15 s, or for longer than a minute or so.
+
+Set `kmem_reap_interval_ms` with `sysctl`; it takes effect when the timer already
+running ends. Restart to change kexts: unloading one with this memory allocator
+may leave it half stopped, as it did here.
+
+    make SPL=variants/interval NAME=interval build-interval/splbench
+    sudo REAP=5000 mac/pressure.sh OUTDIR 14000 3 3
+    tools/intervals.py OUTDIR...
+    tools/observations.py   # the graphs, as SVG
+
 ## Trying a change
 
     git clone openzfs-fork ../mine       # or any checkout; edit it there

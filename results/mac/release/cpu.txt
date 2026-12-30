@@ -1,0 +1,9 @@
+calm-1000-on-1 release_pressure=1 reap=1000 kernel_task CPU 00:07.09 to 00:53.42
+calm-1000-off-1 release_pressure=0 reap=1000 kernel_task CPU 00:53.48 to 01:38.16
+14g-1000-off-1 release_pressure=0 reap=1000 kernel_task CPU 01:38.22 to 03:06.26
+calm-1000-on-2 release_pressure=1 reap=1000 kernel_task CPU 03:06.29 to 03:49.59
+calm-1000-off-2 release_pressure=0 reap=1000 kernel_task CPU 03:49.63 to 04:30.28
+14g-1000-off-2 release_pressure=0 reap=1000 kernel_task CPU 04:30.30 to 05:57.88
+14g-1000-on-3 release_pressure=1 reap=1000 kernel_task CPU 06:01.12 to 07:26.37
+14g-1000-off-3 release_pressure=0 reap=1000 kernel_task CPU 07:26.42 to 08:49.99
+14g-1000-on-4 release_pressure=1 reap=1000 kernel_task CPU 08:50.06 to 10:09.54
