@@ -1,0 +1,173 @@
+diff --git a/module/os/macos/spl/spl-kmem.c b/module/os/macos/spl/spl-kmem.c
+index 4ba6e434e..96f45bf60 100644
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -344,7 +344,23 @@ static uint32_t kmem_reaping_idspace;
+ /*
+  * kmem tunables
+  */
+-static struct timespec kmem_reap_interval = {15, 0};
++/*
++ * Milliseconds between passes over the caches by kmem_update(), and at least
++ * this between kmem_reap()s.  Magazines go back once they have been idle for
++ * a whole interval, so memory that is freed at once takes one to two of them
++ * to leave the depot.  A change is seen when the timer already running ends.
++ *
++ * The magazine-resizing and slab-consolidating rates are per interval too.
++ * They are not scaled: magazines grow less readily, and the dnode cache is
++ * scanned more often, at shorter ones.
++ */
++#define	KMEM_REAP_INTERVAL_MS_DEFAULT	15000ULL
++#define	KMEM_REAP_INTERVAL_MS_MIN	500ULL
++#define	KMEM_REAP_INTERVAL_MS_MAX	60000ULL
++uint64_t kmem_reap_interval_ms = KMEM_REAP_INTERVAL_MS_DEFAULT;
++/* Passes that took full magazines from a depot, and the bytes in them. */
++uint64_t kmem_depot_reap_passes = 0;
++uint64_t kmem_depot_reap_bytes = 0;
+ /*
+  * Every kmem_reap_interval, return idle depot magazines even if there is no
+  * memory pressure. (0 == disabled).  Idle means they have been out of the
+@@ -366,8 +382,8 @@ uint64_t kmem_depot_reap_idle_magazines = 1;
+ uint64_t kmem_magazine_idle_flush = 60;
+ uint64_t kmem_magazine_idle_flushes = 0;
+ /*
+- * "Idle" allows this many allocations plus frees per kmem_reap_interval
+- * (15s): a trickle of use (a shell prompt stat()ing a ZFS home directory,
++ * "Idle" allows this many allocations plus frees per 15s, in proportion
++ * at another kmem_reap_interval_ms: a trickle of use (a shell prompt stat()ing a ZFS home directory,
+  * txg housekeeping) otherwise keeps dmu_buf_impl_t and dnode_t from ever
+  * being idle while their magazines hold buffers freed by an eviction.
+  * Such a cache is flushed again at most once per
+@@ -913,6 +929,9 @@ typedef struct spl_stats {
+ 	kstat_named_t spl_lowest_zvol_stack_remaining;
+ 	kstat_named_t spl_split_stack_below;
+ 	kstat_named_t kmem_depot_reap_idle_magazines;
++	kstat_named_t kmem_reap_interval_ms;
++	kstat_named_t kmem_depot_reap_passes;
++	kstat_named_t kmem_depot_reap_bytes;
+ 	kstat_named_t kmem_reclaim_max_slabs;
+ 	kstat_named_t kmem_reclaim_scan_range;
+ 	kstat_named_t kmem_move_fulltilt;
+@@ -1021,6 +1040,9 @@ static spl_stats_t spl_stats = {
+ 	{"lowest_zvol_stack_remaining", KSTAT_DATA_UINT64},
+ 	{"split_stack_below", KSTAT_DATA_UINT64},
+ 	{"kmem_depot_reap_idle_magazines", KSTAT_DATA_UINT64},
++	{"kmem_reap_interval_ms", KSTAT_DATA_UINT64},
++	{"kmem_depot_reap_passes", KSTAT_DATA_UINT64},
++	{"kmem_depot_reap_bytes", KSTAT_DATA_UINT64},
+ 	{"kmem_reclaim_max_slabs", KSTAT_DATA_UINT64},
+ 	{"kmem_reclaim_scan_range", KSTAT_DATA_UINT64},
+ 	{"kmem_move_fulltilt", KSTAT_DATA_UINT64},
+@@ -2170,6 +2192,7 @@ static void
+ kmem_depot_ws_reap(kmem_cache_t *cp)
+ {
+ 	size_t bytes = 0;
++	uint64_t returned = 0;
+ 	long reap;
+ 	kmem_magazine_t *mp;
+ 
+@@ -2197,11 +2220,16 @@ kmem_depot_ws_reap(kmem_cache_t *cp)
+ 	    (mp = kmem_depot_alloc(cp, &cp->cache_full)) != NULL) {
+ 		kmem_magazine_destroy(cp, mp, cp->cache_magtype->mt_magsize);
+ 		bytes += cp->cache_magtype->mt_magsize * cp->cache_bufsize;
++		returned += cp->cache_magtype->mt_magsize * cp->cache_bufsize;
+ 		if (bytes > kmem_reap_preempt_bytes) {
+ 			kpreempt(KPREEMPT_SYNC);
+ 			bytes = 0;
+ 		}
+ 	}
++	if (returned > 0) {
++		atomic_inc_64(&kmem_depot_reap_passes);
++		atomic_add_64(&kmem_depot_reap_bytes, returned);
++	}
+ 
+ 	reap = MIN(cp->cache_empty.ml_reaplimit, cp->cache_empty.ml_min);
+ 	while (reap-- &&
+@@ -3186,6 +3214,18 @@ kmem_cache_reap(kmem_cache_t *cp)
+ 	}
+ }
+ 
++/* The interval as it is now, for one timer. */
++static struct timespec
++kmem_reap_timespec(void)
++{
++	uint64_t ms = kmem_reap_interval_ms;
++	struct timespec ts;
++
++	ts.tv_sec = ms / 1000;
++	ts.tv_nsec = (ms % 1000) * 1000000;
++	return (ts);
++}
++
+ static void
+ kmem_reap_timeout(void *flag_arg)
+ {
+@@ -3199,7 +3239,9 @@ kmem_reap_timeout(void *flag_arg)
+ static void
+ kmem_reap_done(void *flag)
+ {
+-	(void) bsd_timeout(kmem_reap_timeout, flag, &kmem_reap_interval);
++	struct timespec ts = kmem_reap_timespec();
++
++	(void) bsd_timeout(kmem_reap_timeout, flag, &ts);
+ }
+ 
+ static void
+@@ -3567,7 +3609,8 @@ kmem_cache_flush_check(kmem_cache_t *cp)
+ 	now = gethrtime();
+ 	delta = activity - cp->cache_flush_activity;
+ 	cp->cache_flush_activity = activity;
+-	if (delta > kmem_magazine_idle_ops) {
++	if (delta > kmem_magazine_idle_ops * kmem_reap_interval_ms /
++	    KMEM_REAP_INTERVAL_MS_DEFAULT) {
+ 		/* busy since last time (a big flush itself counts) */
+ 		cp->cache_flush_idle_since = now;
+ 		cp->cache_flush_done = B_FALSE;
+@@ -3712,7 +3755,9 @@ static void kmem_update(void *);
+ static void
+ kmem_update_timeout(void *dummy)
+ {
+-	(void) bsd_timeout(kmem_update, dummy, &kmem_reap_interval);
++	struct timespec ts = kmem_reap_timespec();
++
++	(void) bsd_timeout(kmem_update, dummy, &ts);
+ }
+ 
+ static void
+@@ -6149,6 +6194,14 @@ spl_kstat_update(kstat_t *ksp, int rw)
+ 			    ks->kmem_depot_reap_idle_magazines.value.ui64;
+ 		}
+ 
++		if (ks->kmem_reap_interval_ms.value.ui64 !=
++		    kmem_reap_interval_ms) {
++			uint64_t v = ks->kmem_reap_interval_ms.value.ui64;
++			v = MAX(v, KMEM_REAP_INTERVAL_MS_MIN);
++			v = MIN(v, KMEM_REAP_INTERVAL_MS_MAX);
++			kmem_reap_interval_ms = v;
++		}
++
+ 		/*
+ 		 * Slab consolidator rate.  kmem_move_buffers() treats 0 as
+ 		 * "no limit" for both counts, so clamp them to at least 1;
+@@ -6340,6 +6393,12 @@ spl_kstat_update(kstat_t *ksp, int rw)
+ 		    spl_split_stack_below;
+ 		ks->kmem_depot_reap_idle_magazines.value.ui64 =
+ 		    kmem_depot_reap_idle_magazines;
++		ks->kmem_reap_interval_ms.value.ui64 =
++		    kmem_reap_interval_ms;
++		ks->kmem_depot_reap_passes.value.ui64 =
++		    kmem_depot_reap_passes;
++		ks->kmem_depot_reap_bytes.value.ui64 =
++		    kmem_depot_reap_bytes;
+ 
+ 		ks->kmem_reclaim_max_slabs.value.ui64 =
+ 		    kmem_reclaim_max_slabs;
+@@ -6442,7 +6501,7 @@ spl_kmem_init(uint64_t xtotal_memory)
+ 	kmem_oversize_arena = vmem_create("kmem_oversize", NULL, 0, PAGESIZE,
+ 	    vmem_alloc_impl, vmem_free_impl, heap_arena, 0, VM_SLEEP);
+ 
+-	// statically declared above kmem_reap_interval = 15 * hz;
++	// statically declared above kmem_reap_interval_ms;
+ 
+ 	/*
+ 	 * Read /etc/system.  This is a chicken-and-egg problem because

@@ -1,0 +1,72 @@
+--- a/module/os/macos/spl/spl-kmem.c
++++ b/module/os/macos/spl/spl-kmem.c
+@@ -360,6 +360,7 @@
+ uint64_t kmem_reap_interval_ms = KMEM_REAP_INTERVAL_MS_DEFAULT;
+ /* Passes that took full magazines from a depot, and the bytes in them. */
+ uint64_t kmem_depot_reap_passes = 0;
++extern uint64_t spl_abd_release_pressure;	/* spl-seg_kmem.c */
+ uint64_t kmem_depot_reap_bytes = 0;
+ /*
+  * Every kmem_reap_interval, return idle depot magazines even if there is no
+@@ -930,6 +931,7 @@
+ 	kstat_named_t spl_split_stack_below;
+ 	kstat_named_t kmem_depot_reap_idle_magazines;
+ 	kstat_named_t kmem_reap_interval_ms;
++	kstat_named_t spl_abd_release_pressure;
+ 	kstat_named_t kmem_depot_reap_passes;
+ 	kstat_named_t kmem_depot_reap_bytes;
+ 	kstat_named_t kmem_reclaim_max_slabs;
+@@ -1041,6 +1043,7 @@
+ 	{"split_stack_below", KSTAT_DATA_UINT64},
+ 	{"kmem_depot_reap_idle_magazines", KSTAT_DATA_UINT64},
+ 	{"kmem_reap_interval_ms", KSTAT_DATA_UINT64},
++	{"abd_release_pressure", KSTAT_DATA_UINT64},
+ 	{"kmem_depot_reap_passes", KSTAT_DATA_UINT64},
+ 	{"kmem_depot_reap_bytes", KSTAT_DATA_UINT64},
+ 	{"kmem_reclaim_max_slabs", KSTAT_DATA_UINT64},
+@@ -6201,6 +6204,11 @@
+ 			v = MIN(v, KMEM_REAP_INTERVAL_MS_MAX);
+ 			kmem_reap_interval_ms = v;
+ 		}
++
++		if (ks->spl_abd_release_pressure.value.ui64 !=
++		    spl_abd_release_pressure)
++			spl_abd_release_pressure =
++			    ks->spl_abd_release_pressure.value.ui64 != 0;
+ 
+ 		/*
+ 		 * Slab consolidator rate.  kmem_move_buffers() treats 0 as
+@@ -6395,6 +6403,8 @@
+ 		    kmem_depot_reap_idle_magazines;
+ 		ks->kmem_reap_interval_ms.value.ui64 =
+ 		    kmem_reap_interval_ms;
++		ks->spl_abd_release_pressure.value.ui64 =
++		    spl_abd_release_pressure;
+ 		ks->kmem_depot_reap_passes.value.ui64 =
+ 		    kmem_depot_reap_passes;
+ 		ks->kmem_depot_reap_bytes.value.ui64 =
+--- a/module/os/macos/spl/spl-seg_kmem.c
++++ b/module/os/macos/spl/spl-seg_kmem.c
+@@ -281,6 +281,12 @@
+  */
+ uint64_t spl_abd_data_throttles = 0;
+ uint64_t spl_abd_data_throttle_timeouts = 0;
++/*
++ * Whether giving a span back while over the private map's limit also asks the
++ * ARC to shrink (1), or is left to do its work (0).  Imports over the limit
++ * ask in either case.
++ */
++uint64_t spl_abd_release_pressure = 1;
+ 
+ #ifdef SPL_HAVE_IOMALLOCDATA
+ 
+@@ -373,7 +379,8 @@
+ 	const boolean_t usedata = spl_use_iomallocdata();
+ 
+ 	if (usedata && size > ABD_DATA_ZONE_MAX) {
+-		if (spl_private_mem_allocated >
++		if (spl_abd_release_pressure != 0 &&
++		    spl_private_mem_allocated >
+ 		    spl_data_private_memory + size) {
+ 			spl_free_set_pressure_additive(size);
+ 		}

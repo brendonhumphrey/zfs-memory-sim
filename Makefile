@@ -26,6 +26,8 @@ NEW	:= -DMAC_OS_X_VERSION_MIN_REQUIRED=150000
 OLD	:= -DMAC_OS_X_VERSION_MIN_REQUIRED=140400
 LIBS	:= -no-pie -rdynamic -lpthread -lm
 endif
+# -I works only on a version with the tunable (patches/14-reap-interval.patch).
+CFLAGS	+= $(if $(shell grep -l kmem_reap_interval_ms $(SPL)/module/os/macos/spl/spl-kmem.c 2>/dev/null),-DHAVE_REAP_INTERVAL)
 CFLAGS	+= $(if $(INTEL),-DSIM_INTEL) -include shim/shim.h -fno-omit-frame-pointer
 WARN	:= -Wall -Wno-format -Wno-sign-compare
 # The kernel's sources aren't warning-free outside a kernel build.

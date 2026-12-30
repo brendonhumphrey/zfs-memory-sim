@@ -35,6 +35,9 @@ typedef struct worker {
 	int64_t freed;		/* bytes of blocks it let go */
 } worker_t;
 
+#ifdef HAVE_REAP_INTERVAL
+extern uint64_t kmem_reap_interval_ms, kmem_depot_reap_bytes;
+#endif
 extern kern_return_t mach_vm_pressure_level_monitor(boolean_t, unsigned *);
 
 #define	MAX_WORKERS	64
@@ -829,6 +832,10 @@ watch(int secs, int hogs)
 	printf("VM swapped %.0f MiB; ZFS and others waited for pages %llu "
 	    "times, %.1f s in all\n", s.swapped,
 	    (unsigned long long)xnu_vm_waits, xnu_vm_wait_ns / 1e9);
+#ifdef HAVE_REAP_INTERVAL
+	printf("VM reaped %llu MiB from the depots since the start, every "
+	    "%llu ms\n", kmem_depot_reap_bytes >> 20, kmem_reap_interval_ms);
+#endif
 }
 
 /*
@@ -1160,7 +1167,14 @@ usage(void)
 "  -O        use the first version's stand-in for the ARC's reclaim thread\n"
 "freeze and copy, which model all of the Mac's memory at real speed:\n"
 "  -F PCT    ZFS may use this much of RAM (0: what the fork allows)\n"
-"  -A MIB    memory held by apps (2048)  -C MIBS  rate of reading (150)\n"
+"  -A APPS[,WIRED,FILE]  MiB held by apps, wired by macOS besides ZFS, and\n"
+"            in the file cache (2048,720,1000)\n"
+"  -C MIBS   rate of reading (150)\n"
+"  -N MIB,ROUNDS,SECS  freeze: what the programs take, how often (0: until\n"
+"            the end) and how long they keep it (10240,0,2)\n"
+#ifdef HAVE_REAP_INTERVAL
+"  -I MS     kmem_reap_interval_ms (15000)\n"
+#endif
 "  -G FILE   write memory's course there, four lines a second\n"
 "  -v        show the allocator's own messages\n");
 	exit(2);
@@ -1175,7 +1189,7 @@ main(int argc, char **argv)
 	pthread_t th[MAX_WORKERS];
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	while ((c = getopt(argc, argv, "t:w:j:s:m:a:W:M:k:x:T:L:c:l:vPR:BH:OF:A:C:G:")) != -1)
+	while ((c = getopt(argc, argv, "t:w:j:s:m:a:W:M:k:x:T:L:c:l:vPR:BH:OF:A:C:G:N:I:")) != -1)
 		switch (c) {
 		case 't': secs = atoi(optarg); break;
 		case 'w': warm = atoi(optarg); break;
@@ -1209,9 +1223,22 @@ main(int argc, char **argv)
 		case 'v': sim.verbose = 1; break;
 		case 'O': old_arc = 1; break;
 		case 'F': sim.budget_pct = atoi(optarg); break;
-		case 'A': xnu_vm.apps_mib = atoi(optarg); break;
+		case 'A':
+			if (sscanf(optarg, "%lf,%lf,%lf", &xnu_vm.apps_mib,
+			    &xnu_vm.wired_mib, &xnu_vm.file_mib) < 1)
+				usage();
+			break;
 		case 'C': copy_mibs = atoi(optarg); break;
 		case 'G': series = optarg; break;
+#ifdef HAVE_REAP_INTERVAL
+		case 'I': kmem_reap_interval_ms = atoi(optarg); break;
+#endif
+		case 'N':
+			if (sscanf(optarg, "%lf,%u,%lf", &xnu_vm.hog_mib,
+			    &xnu_vm.hog_rounds, &xnu_vm.hog_hold_s) != 3 ||
+			    xnu_vm.hog_mib < 16)
+				usage();
+			break;
 		default: usage();
 		}
 	load = optind < argc ? argv[optind] : "mixed";

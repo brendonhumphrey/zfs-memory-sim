@@ -101,6 +101,8 @@ typedef struct xnu_vm_config {
 	double app_ratio, hog_ratio;	/* how well each one's data compresses */
 	double compress_mibs, swap_mibs, file_mibs;	/* MiB/s */
 	double sweep_s;			/* apps touch all they have this often */
+	double hog_mib, hog_hold_s;	/* freeze: what the hogs take, and keep */
+	unsigned hog_rounds;		/* how many times; 0: until the end */
 } xnu_vm_config_t;
 extern xnu_vm_config_t xnu_vm;
 typedef struct xnu_vm_sample {

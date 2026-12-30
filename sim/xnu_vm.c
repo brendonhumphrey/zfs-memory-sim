@@ -36,7 +36,7 @@ xnu_vm_config_t xnu_vm = {
 	.wired_mib = 720, .file_mib = 1000, .apps_mib = 2048,
 	.app_ratio = 1.87, .hog_ratio = 1.03,
 	.compress_mibs = 1200, .swap_mibs = 900, .file_mibs = 3000,
-	.sweep_s = 30,
+	.sweep_s = 30, .hog_mib = 10240, .hog_hold_s = 2,
 };
 
 typedef struct prog { double res, comp, swap, ratio; } prog_t;
@@ -218,8 +218,9 @@ sweep_main(void *unused)
 }
 
 /*
- * The hog of hang.sh freeze: four programs, 2.5 GB each of data that won't
- * compress, as fast as they can; keep it two seconds; all let go; again.
+ * The hog of hang.sh freeze and mac/hog.c: four programs, 2.5 GB each of data
+ * that won't compress, as fast as they can; keep it two seconds; all let go;
+ * again, for ever or hog_rounds times.
  */
 static pthread_mutex_t round_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t round_c = PTHREAD_COND_INITIALIZER;
@@ -229,12 +230,14 @@ static void *
 hog_main(void *unused)
 {
 	(void) unused;
-	while (!vm_stop) {
-		for (int i = 0; i < 80 * 8 && !vm_stop; i++) {
+	while (!vm_stop && (xnu_vm.hog_rounds == 0 ||
+	    xnu_vm_rounds < xnu_vm.hog_rounds)) {
+		for (int i = 0; i < xnu_vm.hog_mib / hog_threads / 4 &&
+		    !vm_stop; i++) {
 			usleep(700);	/* copying 4 MB */
 			(void) with_pages(4 * MIB, take_res, &hog);
 		}
-		for (int i = 0; i < 20 && !vm_stop; i++)
+		for (int i = 0; i < xnu_vm.hog_hold_s * 10 && !vm_stop; i++)
 			IOSleep(100);
 		pthread_mutex_lock(&round_m);
 		unsigned r = xnu_vm_rounds;
