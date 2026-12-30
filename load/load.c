@@ -38,6 +38,9 @@ typedef struct worker {
 #ifdef HAVE_REAP_INTERVAL
 extern uint64_t kmem_reap_interval_ms, kmem_depot_reap_bytes;
 #endif
+#ifdef HAVE_RELEASE_PRESSURE
+extern uint64_t spl_abd_release_pressure;
+#endif
 extern kern_return_t mach_vm_pressure_level_monitor(boolean_t, unsigned *);
 
 #define	MAX_WORKERS	64
@@ -186,6 +189,7 @@ typedef struct block {
 	void *hdr;
 	uint32_t size;		/* payload bytes */
 	int8_t zio;		/* index into zio_sizes, or -1 for chunks */
+	int8_t rewritten;	/* in the file that copy writes again (-E) */
 	void *data[];		/* chunks, or the one zio buffer */
 } block_t;
 
@@ -211,6 +215,7 @@ block_new(worker_t *w, uint32_t size, int zio)
 
 	b->size = size;
 	b->zio = (int8_t)zio;
+	b->rewritten = 0;
 	b->hdr = xalloc(w, c_hdr, SZ_HDR, OP_SMALL, KM_SLEEP);
 	if (zio >= 0)
 		b->data[0] = xalloc(w, c_ziobuf[zio], zio_sizes[zio], OP_ZIO,
@@ -671,6 +676,75 @@ frag_main(void *unused)
  */
 static unsigned copy_mibs = 150;
 static int copy_threads;
+
+/*
+ * -E: besides the copying, one file is written, truncated and written again,
+ * so the ARC loses all it had of it at once.  Without this the ARC is never
+ * well under its target, and arc_reduce_target_size(), which starts from the
+ * lower of the two, takes only what it's asked for.  The writer waits for its
+ * truncation, and how long the ARC takes to refill decides how often a request
+ * to shrink finds it low.
+ */
+static unsigned rewrite_mib, rewrite_mibs;	/* its length and rate */
+static double rewrite_wait_s;
+static unsigned rewrites;
+
+static void
+file_truncate(worker_t *w)
+{
+	for (int i = 0; i < SHARDS; i++) {
+		struct shard *s = &shards[i];
+		block_t *gone = NULL, *b, **p;
+
+		pthread_mutex_lock(&s->lock);
+		for (p = &s->head; (b = *p) != NULL; ) {
+			if (b->rewritten) {
+				*p = b->next;
+				b->next = gone;
+				gone = b;
+			} else {
+				p = &b->next;
+			}
+		}
+		s->tail = p;
+		pthread_mutex_unlock(&s->lock);
+		while ((b = gone) != NULL) {
+			gone = b->next;
+			block_free(w, b);
+		}
+	}
+	rewrites++;
+}
+
+static void *
+rewrite_main(void *unused)
+{
+	worker_t *w = worker_new();
+	sim_role = w->role = "rewrite";
+
+	(void) unused;
+	while (!stopping) {
+		uint64_t t0 = now_ns(), bytes = 0;
+
+		while (!stopping && bytes < (uint64_t)rewrite_mib << 20) {
+			if (bytes >= (now_ns() - t0) / 1e9 *
+			    rewrite_mibs * 1048576) {
+				IOSleep(2);
+				continue;
+			}
+			block_t *b = block_new(w, 131072, -1);
+			bytes += b->size;
+			b->rewritten = 1;
+			arc_insert(w, b);
+		}
+		file_truncate(w);
+		for (t0 = now_ns(); !stopping &&
+		    now_ns() - t0 < rewrite_wait_s * 1e9; )
+			IOSleep(5);
+	}
+	return (NULL);
+}
+
 static void *
 copy_main(void *unused)
 {
@@ -704,17 +778,23 @@ copy_main(void *unused)
 	return (NULL);
 }
 
-/* Dirty data at half the rate, freed when its transaction group is written. */
+/*
+ * Dirty data at half the rate, or at that of -E's file, freed when its
+ * transaction group is written.
+ */
 static void *
 dirty_main(void *unused)
 {
 	worker_t *w = worker_new();
 	sim_role = w->role = "dirty";
 	struct dirty { void *buf, *dr; int z; } *d[2];
-	size_t n[2] = { 0, 0 }, max = ((uint64_t)copy_mibs << 20) * 6 / 4096;
+	size_t n[2] = { 0, 0 }, max;
+	uint64_t rate = rewrite_mib != 0 ? (uint64_t)rewrite_mibs << 20 :
+	    (uint64_t)copy_mibs << 19;
 	int g = 0;
 
 	(void) unused;
+	max = rate * 12 / 4096;
 	for (int i = 0; i < 2; i++)
 		d[i] = calloc(max, sizeof (struct dirty));
 	while (!stopping) {
@@ -724,7 +804,7 @@ dirty_main(void *unused)
 		while (!stopping && (el = now_ns() - t0) < 5000000000ULL &&
 		    got < arc_sim_all_memory() / 10) {
 			while (n[g] < max && got < el / 1000 *
-			    ((uint64_t)copy_mibs << 19) / 1000000) {
+			    rate / 1000000) {
 				struct dirty *e = &d[g][n[g]++];
 				e->z = 5 + (int)(rnd(w) % 4);
 				e->dr = xalloc(w, c_dirty, SZ_DIRTY, OP_SMALL,
@@ -836,6 +916,9 @@ watch(int secs, int hogs)
 	printf("VM reaped %llu MiB from the depots since the start, every "
 	    "%llu ms\n", kmem_depot_reap_bytes >> 20, kmem_reap_interval_ms);
 #endif
+	if (rewrite_mib != 0)
+		printf("VM one file truncated and written again %u times\n",
+		    rewrites);
 }
 
 /*
@@ -1170,10 +1253,15 @@ usage(void)
 "  -A APPS[,WIRED,FILE]  MiB held by apps, wired by macOS besides ZFS, and\n"
 "            in the file cache (2048,720,1000)\n"
 "  -C MIBS   rate of reading (150)\n"
+"  -E MIB,MIBS,SECS  also write a file this long at this rate, truncate it,\n"
+"            wait, and write it again\n"
 "  -N MIB,ROUNDS,SECS  freeze: what the programs take, how often (0: until\n"
 "            the end) and how long they keep it (10240,0,2)\n"
 #ifdef HAVE_REAP_INTERVAL
 "  -I MS     kmem_reap_interval_ms (15000)\n"
+#endif
+#ifdef HAVE_RELEASE_PRESSURE
+"  -S        abd_data_release() doesn't ask the ARC to shrink\n"
 #endif
 "  -G FILE   write memory's course there, four lines a second\n"
 "  -v        show the allocator's own messages\n");
@@ -1189,7 +1277,7 @@ main(int argc, char **argv)
 	pthread_t th[MAX_WORKERS];
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	while ((c = getopt(argc, argv, "t:w:j:s:m:a:W:M:k:x:T:L:c:l:vPR:BH:OF:A:C:G:N:I:")) != -1)
+	while ((c = getopt(argc, argv, "t:w:j:s:m:a:W:M:k:x:T:L:c:l:vPR:BH:OF:A:C:E:G:N:I:S")) != -1)
 		switch (c) {
 		case 't': secs = atoi(optarg); break;
 		case 'w': warm = atoi(optarg); break;
@@ -1229,9 +1317,18 @@ main(int argc, char **argv)
 				usage();
 			break;
 		case 'C': copy_mibs = atoi(optarg); break;
+		case 'E':
+			if (sscanf(optarg, "%u,%u,%lf", &rewrite_mib,
+			    &rewrite_mibs, &rewrite_wait_s) != 3 ||
+			    rewrite_mibs == 0)
+				usage();
+			break;
 		case 'G': series = optarg; break;
 #ifdef HAVE_REAP_INTERVAL
 		case 'I': kmem_reap_interval_ms = atoi(optarg); break;
+#endif
+#ifdef HAVE_RELEASE_PRESSURE
+		case 'S': spl_abd_release_pressure = 0; break;
 #endif
 		case 'N':
 			if (sscanf(optarg, "%lf,%u,%lf", &xnu_vm.hog_mib,
@@ -1286,6 +1383,8 @@ main(int argc, char **argv)
 		GO(files ? small_main : dirty_main);
 		if (!files)
 			GO(vnode_main);
+		if (!files && rewrite_mib != 0)
+			GO(rewrite_main);
 	} else if (old_arc) {
 		GO(reclaim_main);
 	} else {

@@ -1,0 +1,56 @@
+splbench-release: load copy, 16 GiB RAM, walk limit 1000, seed 2; 271 MiB held at startup
+VM before: arc 2249 held 3437 | arc mean 1866 min 1391 max 2266 | held mean 3388 max 3437
+VM held under 1200 MiB after -1.0 s, 3372 MiB from 25 s on | longest gap 0.5 s, 0.0 s in gaps over 2 | raised level 0.0 s of 60 | ARC collapses 0 | rounds 0
+VM swapped 0 MiB; ZFS and others waited for pages 463 times, 0.2 s in all
+VM reaped 9347 MiB from the depots since the start, every 1000 ms
+VM one file truncated and written again 15 times
+
+1840 blocks/s, 2521703 allocator calls/s, 0 failed
+
+  latency, ns               count     mean      p50      p99     p99.9        max
+  alloc  abd_chunk         1914068     3279       87    65535    294911    8209724
+  free   abd_chunk         2103592      275      111      895     30719    1242614
+  alloc  zio_buf            284637    21992      287   589823   1572863    9346650
+  free   zio_buf            287069      300      175     1791     22527     649656
+  alloc  small            74887224      165       87      703      3071    6441067
+  free   small            75015231      157       87      575      2815    5408600
+
+  lock hold, ns             count     mean      p50      p99     p99.9        max
+         bucket_heap        108312      550       87     2815     45055     437322
+                        contended 36, waited 0.8 ms
+         heap                87980      814      287     3327     65535    7917290
+                        contended 45, waited 3.6 ms
+         abd_cache         1100839     1048      415    18431     90111    4458184
+                        contended 11782, waited 237.4 ms
+         bucket_4096         22507       60       51       87      1663      59926
+                        contended 0, waited 0.0 ms
+         bucket_8192         22507       60       51       79      1663      94591
+                        contended 0, waited 0.0 ms
+         bucket_16384        43139      472       55     2559     49151     261132
+                        contended 7, waited 0.1 ms
+         bucket_32768        36612      319       55     1791     28671     360248
+                        contended 1, waited 0.0 ms
+         bucket_65536        36739      283       55     1791     18431     247657
+                        contended 2, waited 0.0 ms
+         bucket_131072       36987      303       55     1791     20479     418337
+                        contended 1, waited 0.0 ms
+         bucket_262144       22507       57       51       71      1791      31309
+                        contended 0, waited 0.0 ms
+         bucket_524288       22507       54       51       71      1791      20812
+                        contended 0, waited 0.0 ms
+         bucket_1048576      22507       53       51       71      1663      15760
+                        contended 0, waited 0.0 ms
+         bucket_2097152      22507       55       51       71      1663      80398
+                        contended 0, waited 0.0 ms
+         bucket_4194304      22507       53       51       71      1663      16158
+                        contended 0, waited 0.0 ms
+         bucket_8388608      22507       54       51       71      1791      24069
+                        contended 0, waited 0.0 ms
+
+  XNU: 20409 allocs, 23116 frees, 0 failed; map lock busy 1%, queued 33 ms
+  held: shared 1018 MiB, private 2347 MiB, peak 3436 MiB; on average 3363 MiB for 1470 MiB in the ARC
+  average MiB: live objects 1983, idle in the depot 171, free inside slabs 4, slabs in all 2164
+  bucket_heap: 874 MiB in use of 874, up to 0 free segments, longest list 0
+  free-list steps 10232, gave up 0; vba slow path 0 of 58902; ARC shrinks 0, evictions 168271
+  timeouts left after teardown: 0
+  after teardown XNU still counts 262140 KiB

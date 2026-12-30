@@ -115,21 +115,22 @@ checks for it.
 
 `mac/pressure.sh` keeps the pool busy, reading and writing, while four programs
 take 10, 14 or 20 GB between them and let go, two or three times over. The
-`freeze` load does the same here (`-m 16 -A 1360,2170,2140 -C 330 -j 2 -w 25
--N 14000,3,3`). Runs: 10 GB twice, 14 GB four times, 20 GB once on the mini;
-two, one and one in the simulator. Nothing panicked, and the pool stayed healthy.
+`freeze` load does the same here (`-m 16 -A 1360,2170,2140 -C 85 -j 2 -w 75
+-E 612,165,1.85 -N 14000,3,3`; `-E` is explained in the next section). Runs: 10 GB
+twice, 14 GB four times, 20 GB once on the mini; one, two and one in the
+simulator. Nothing panicked, and the pool stayed healthy.
 
 | | mini | simulator |
 |---|---|---|
-| ARC falls to | 121 to 123 MiB | 123 to 124 MiB |
-| most pages XNU wants | 3,320 to 3,405 | 3,066 to 3,098 |
-| from the ARC's collapse until held is under 2,500 MiB: 10 GB | 15.4, 20.2 s | 19.8, 19.5 s |
-| the same, 14 GB | 26.6 to 28.0 s | 15.0 s |
-| the same, 20 GB | 29.7 s | 19.5 s |
-| time at a raised level: 10 GB | 14.0, 11.7 s | 13.8, 13.8 s |
-| the same, 14 GB | 18.7 to 21.9 s | 23.0 s |
-| the same, 20 GB | 21.1 s | 27.8 s |
-| longest pause | 1.4 to 1.7 s | 5.3 to 6.5 s |
+| ARC falls to | 121 to 123 MiB | 45 to 61 MiB |
+| most pages XNU wants | 3,320 to 3,405 | 3,082 to 3,099 |
+| from the ARC's collapse until held is under 2,500 MiB: 10 GB | 15.4, 20.2 s | 26.4 s |
+| the same, 14 GB | 26.6 to 28.0 s | 30.2, 29.2 s |
+| the same, 20 GB | 29.7 s | 26.6 s |
+| time at a raised level: 10 GB | 14.0, 11.7 s | 13.8 s |
+| the same, 14 GB | 18.7 to 21.9 s | 24.5, 24.2 s |
+| the same, 20 GB | 21.1 s | 27.5 s |
+| longest pause | 1.4 to 1.7 s | 5.3 to 5.7 s |
 
 **Where the memory is** (14 GB, MiB, `tools/where.py`):
 
@@ -149,9 +150,10 @@ two, one and one in the simulator. Nothing panicked, and the pool stayed healthy
 - Few of the waits for a page are the SPL's own: 83 `vm_page_wait()` calls under
   its calls into XNU, and 197,530 elsewhere (one run, `mac/alloc.d`).
 
-The simulator is good for the collapse, how much is stuck and time at a raised
-level. It returns memory too soon at 14 and 20 GB, and its pauses are three to
-four times too long. No run was made without ZFS, so the mini's pauses can't be
+The simulator is good for the collapse, how long the memory is stuck, and time at a
+raised level. The ARC falls further than it should, because `-E` goes on truncating
+its file at the same rate under pressure, and the pauses are three to four times too
+long. No run was made without ZFS, so the mini's pauses can't be
 blamed on it.
 
 ![First the magazines hold it, then fragmented spans do](docs/observations/2-where-the-memory-is.png)
@@ -196,10 +198,37 @@ a whole interval, so memory takes one to two of them to leave.
 - The reads were sequential and larger than the ARC, so hit rates (74% to 76%)
   say nothing about what a smaller ARC costs a real workload.
 
-**The simulator** (`-I MS`) has the direction right under pressure: 13.9, 2.8 and
-1.5 s, and 11.6, 10.0 and 9.2 GB swapped. It's too quick at 5 s, and at 15 s it
-holds 1,423 MiB at least where the mini holds 2,500. With no pressure it shows no
-loss of ARC at 1 s (2,622 MiB against 2,640), so it would have passed 1 s as safe.
+**The simulator** first missed the smaller ARC at 1 s (2,622 MiB against 2,640 at
+15 s), so it would have passed 1 s as safe. Its load never deleted anything. On the
+mini `dd` keeps truncating a 1 GiB file and writing it again: in 119 dips the ARC lost
+612 MiB (the median) about every 6.0 s, regained some 85 MiB/s for almost 2 s, and
+then about 250. A request to shrink that arrives in a dip cuts the target to the
+dipped size. `-E 612,165,1.85` with `-C 85` is that, from those measurements alone.
+The magazines must also have reached their size first, as enlarging them empties them:
+hence `-w 75`.
+
+| | mini | simulator, before | with `-E` |
+|---|---|---|---|
+| ARC with no pressure: 15 s | 2,399 to 2,513 MiB | 2,640 | 2,417, 2,544 |
+| the same, 5 s | 2,298 to 2,515 MiB | 2,622 | 2,466 |
+| the same, 1 s | 1,634 to 2,063 MiB | 2,622 | 1,987, 1,866 |
+| the same, 1 s without the request (`-S`, below) | 2,491, 2,493 MiB | | 2,349, 2,356 |
+| 14 GB: until 500 MiB is back, 15 s | 16.7, 26.9 s | 13.9 | 29.5, 28.2 |
+| the same, 5 s | 7.8, 8.2 s | 2.8 | 5.6, 10.2 |
+| the same, 1 s | 1.6, 2.1 s | 1.5 | 3.3, 4.8 |
+| 14 GB: least held, 15 s | 2,517, 2,533 MiB | 1,423 | 1,496, 1,388 |
+| the same, 1 s | 819, 760 MiB | 1,298 | 1,092, 1,196 |
+| 14 GB: swapped out, 15 s | 17.6, 13.5 GB | 11.6 | 13.7, 13.6 |
+| the same, 1 s | 9.3, 8.3 GB | 9.2 | 8.9, 9.6 |
+
+Memory now goes back too slowly at 1 s, and at 15 s too much of it still goes. Two of
+the 13 simulated runs at 1 s crashed at teardown, after writing their results, on the
+timer in section 3 of [docs/FINDINGS.md](docs/FINDINGS.md).
+
+    make INTEL=1 SPL=variants/release NAME=release
+    build-intel-release/splbench -m 16 -A 1360,2170,2140 -C 85 -j 2 -w 75 -t 60 \
+        -E 612,165,1.85 -I 1000 [-S] -G calm.csv copy   # or -N 14000,3,3 ... freeze
+    tools/simcourse.py calm.csv
 
 ### Without the request on release
 
