@@ -73,7 +73,10 @@ static const size_t zio_sizes[] = { 512, 1024, 2048, 4096, 8192, 16384,
 #define	NZIO	(sizeof (zio_sizes) / sizeof (zio_sizes[0]))
 static kmem_cache_t *c_ziobuf[NZIO];
 
-/* The struct sizes are close to ZFS's, not exact: they vary by build. */
+/* As the kext reports them in kstat.unix.kmem_cache, on macOS 15 on Intel. */
+enum { SZ_HDR = 240, SZ_ZIO = 1216, SZ_DIRTY = 384, SZ_ZNODE = 1856,
+    SZ_DNODE = 808, SZ_DBUF = 288, SZ_SA = 216 };
+
 static void
 caches_create(void)
 {
@@ -83,13 +86,13 @@ caches_create(void)
 	v = kmem_cache_create(name, sz, 0, NULL, NULL, NULL, NULL, NULL, 0)
 	c_chunk = kmem_cache_create("abd_chunk", PAGE_SIZE, 0, NULL, NULL,
 	    NULL, NULL, abd_arena, KMC_NODEBUG);
-	MK(c_hdr, "arc_buf_hdr_t_full", 232);
-	MK(c_zio, "zio_cache", 1280);
-	MK(c_dirty, "dbuf_dirty_record_t", 432);
-	MK(c_znode, "zfs_znode_cache", 616);
-	MK(c_dnode, "dnode_t", 912);
-	MK(c_dbuf, "dmu_buf_impl_t", 376);
-	MK(c_sa, "sa_cache", 184);
+	MK(c_hdr, "arc_buf_hdr_t_full", SZ_HDR);
+	MK(c_zio, "zio_cache", SZ_ZIO);
+	MK(c_dirty, "dbuf_dirty_record_t", SZ_DIRTY);
+	MK(c_znode, "zfs_znode_cache", SZ_ZNODE);
+	MK(c_dnode, "dnode_t", SZ_DNODE);
+	MK(c_dbuf, "dmu_buf_impl_t", SZ_DBUF);
+	MK(c_sa, "sa_cache", SZ_SA);
 	for (int i = 0; i < NZIO; i++) {
 		snprintf(n, sizeof (n), "zio_buf_comb_%zu", zio_sizes[i]);
 		c_ziobuf[i] = kmem_cache_create(n, zio_sizes[i],
@@ -205,7 +208,7 @@ block_new(worker_t *w, uint32_t size, int zio)
 
 	b->size = size;
 	b->zio = (int8_t)zio;
-	b->hdr = xalloc(w, c_hdr, 232, OP_SMALL, KM_SLEEP);
+	b->hdr = xalloc(w, c_hdr, SZ_HDR, OP_SMALL, KM_SLEEP);
 	if (zio >= 0)
 		b->data[0] = xalloc(w, c_ziobuf[zio], zio_sizes[zio], OP_ZIO,
 		    KM_SLEEP);
@@ -226,7 +229,7 @@ block_free(worker_t *w, block_t *b)
 	else
 		for (int i = 0; i < howmany(b->size, PAGE_SIZE); i++)
 			xfree(w, c_chunk, b->data[i], PAGE_SIZE, OP_CHUNK);
-	xfree(w, c_hdr, b->hdr, 232, OP_SMALL);
+	xfree(w, c_hdr, b->hdr, SZ_HDR, OP_SMALL);
 	arc_size -= b->size;
 	w->freed += b->size;
 	free(b);
@@ -345,7 +348,7 @@ random_block(worker_t *w)
 		int z = r < 6 ? main_size[mix & 3] : (int)(rnd(w) % 6);
 		return (block_new(w, (uint32_t)zio_sizes[z], z));
 	}
-	return (block_new(w, (uint32_t)((1 + rnd(w) % 8) * PAGE_SIZE), -1));
+	return (block_new(w, (uint32_t)((1 + rnd(w) % 8) * 16384), -1));
 }
 
 static void *
@@ -358,13 +361,13 @@ reader_main(void *unused)
 	while (!stopping) {
 		/* A read holds a zio and a linear buffer for a moment. */
 		int z = (int)(rnd(w) % NZIO);
-		void *zio = xalloc(w, c_zio, 1280, OP_SMALL, KM_SLEEP);
+		void *zio = xalloc(w, c_zio, SZ_ZIO, OP_SMALL, KM_SLEEP);
 		void *tmp = xalloc(w, c_ziobuf[z], zio_sizes[z], OP_ZIO,
 		    KM_SLEEP);
 
 		arc_insert(w, random_block(w));
 		xfree(w, c_ziobuf[z], tmp, zio_sizes[z], OP_ZIO);
-		xfree(w, c_zio, zio, 1280, OP_SMALL);
+		xfree(w, c_zio, zio, SZ_ZIO, OP_SMALL);
 		/* Readers evict too when the ARC is over its target. */
 		for (int i = 0; old_arc && arc_size > (int64_t)arc_c && i < 4; i++)
 			if (!arc_evict_one(w))
@@ -388,7 +391,7 @@ txg_main(void *unused)
 		size_t n = 0;
 		for (uint64_t got = 0; got < txg_bytes && n < max; n++) {
 			d[n].z = 3 + (int)(rnd(w) % 6);
-			d[n].dr = xalloc(w, c_dirty, 432, OP_SMALL, KM_SLEEP);
+			d[n].dr = xalloc(w, c_dirty, SZ_DIRTY, OP_SMALL, KM_SLEEP);
 			d[n].buf = xalloc(w, c_ziobuf[d[n].z],
 			    zio_sizes[d[n].z], OP_ZIO, KM_SLEEP);
 			got += zio_sizes[d[n].z];
@@ -397,7 +400,7 @@ txg_main(void *unused)
 		while (n-- > 0) {
 			xfree(w, c_ziobuf[d[n].z], d[n].buf,
 			    zio_sizes[d[n].z], OP_ZIO);
-			xfree(w, c_dirty, d[n].dr, 432, OP_SMALL);
+			xfree(w, c_dirty, d[n].dr, SZ_DIRTY, OP_SMALL);
 		}
 		IOSleep(50);
 	}
@@ -412,7 +415,7 @@ vnode_main(void *unused)
 {
 	worker_t *w = worker_new();
 	sim_role = w->role = "vnode";
-	static const size_t sz[4] = { 616, 912, 376, 184 };
+	static const size_t sz[4] = { SZ_ZNODE, SZ_DNODE, SZ_DBUF, SZ_SA };
 	kmem_cache_t *c[4] = { c_znode, c_dnode, c_dbuf, c_sa };
 	void *(*v)[4] = calloc(vnode_count, sizeof (*v));
 
@@ -686,14 +689,14 @@ copy_main(void *unused)
 			t0 += (due - bytes - (16 << 20)) * 1000000 /
 			    ((uint64_t)copy_mibs << 20) * copy_threads * 1000;
 		int z = (int)(rnd(w) % NZIO);
-		void *zio = xalloc(w, c_zio, 1280, OP_SMALL, KM_SLEEP);
+		void *zio = xalloc(w, c_zio, SZ_ZIO, OP_SMALL, KM_SLEEP);
 		void *tmp = xalloc(w, c_ziobuf[z], zio_sizes[z], OP_ZIO,
 		    KM_SLEEP);
 		block_t *b = random_block(w);
 		bytes += b->size;
 		arc_insert(w, b);
 		xfree(w, c_ziobuf[z], tmp, zio_sizes[z], OP_ZIO);
-		xfree(w, c_zio, zio, 1280, OP_SMALL);
+		xfree(w, c_zio, zio, SZ_ZIO, OP_SMALL);
 	}
 	return (NULL);
 }
@@ -721,7 +724,7 @@ dirty_main(void *unused)
 			    ((uint64_t)copy_mibs << 19) / 1000000) {
 				struct dirty *e = &d[g][n[g]++];
 				e->z = 5 + (int)(rnd(w) % 4);
-				e->dr = xalloc(w, c_dirty, 432, OP_SMALL,
+				e->dr = xalloc(w, c_dirty, SZ_DIRTY, OP_SMALL,
 				    KM_SLEEP);
 				e->buf = xalloc(w, c_ziobuf[e->z],
 				    zio_sizes[e->z], OP_ZIO, KM_SLEEP);
@@ -733,7 +736,7 @@ dirty_main(void *unused)
 				struct dirty *e = &d[!g][--n[!g]];
 				xfree(w, c_ziobuf[e->z], e->buf,
 				    zio_sizes[e->z], OP_ZIO);
-				xfree(w, c_dirty, e->dr, 432, OP_SMALL);
+				xfree(w, c_dirty, e->dr, SZ_DIRTY, OP_SMALL);
 			}
 			IOSleep(5);
 		}
@@ -741,7 +744,7 @@ dirty_main(void *unused)
 			struct dirty *e = &d[!g][--n[!g]];
 			xfree(w, c_ziobuf[e->z], e->buf, zio_sizes[e->z],
 			    OP_ZIO);
-			xfree(w, c_dirty, e->dr, 432, OP_SMALL);
+			xfree(w, c_dirty, e->dr, SZ_DIRTY, OP_SMALL);
 		}
 		g = !g;
 	}
@@ -750,7 +753,7 @@ dirty_main(void *unused)
 			struct dirty *e = &d[g][--n[g]];
 			xfree(w, c_ziobuf[e->z], e->buf, zio_sizes[e->z],
 			    OP_ZIO);
-			xfree(w, c_dirty, e->dr, 432, OP_SMALL);
+			xfree(w, c_dirty, e->dr, SZ_DIRTY, OP_SMALL);
 		}
 		free(d[g]);
 	}
@@ -826,6 +829,211 @@ watch(int secs, int hogs)
 	printf("VM swapped %.0f MiB; ZFS and others waited for pages %llu "
 	    "times, %.1f s in all\n", s.swapped,
 	    (unsigned long long)xnu_vm_waits, xnu_vm_wait_ns / 1e9);
+}
+
+/*
+ * files: mac/load.sh, which runs on a real pool, in miniature: 6 GiB of files
+ * written, read back, 30,000 small ones made, and all of it deleted.  The
+ * rates and the wait before the ARC lets go are a Mac mini's with a USB SSD
+ * (results/mac/plain1).  Takes about 85 s; -t is ignored.
+ */
+enum { F_WRITE, F_READ, F_SMALL, F_DELETE, F_IDLE, F_END };
+static const struct { const char *name; double secs, mibs; } phases[] = {
+	{ "write", 18.8, 327 }, { "read", 16.5, 373 }, { "small", 4.4, 0 },
+	{ "delete", 4.0, 0 }, { "idle", 40, 0 } };
+static _Atomic int files_phase = -1;
+static _Atomic uint64_t files_done;
+static _Atomic uint64_t files_t0;
+#define	SMALL_FILES	30000
+
+/*
+ * ZFS keeps the blocks it's using in linear buffers as well as in the ARC's
+ * chunks, and counts both in the ARC's size: the dbuf cache, 1/32 of the
+ * ARC's target, and while writing, dirty data.  That settles where the delay
+ * in dmu_tx_delay() slows the writers to the drive's speed:
+ *	delay = zfs_delay_scale * (dirty - 60% of max) / (max - dirty)
+ */
+static struct { void *buf; int z; } lin[65536];
+static unsigned lin_head, lin_tail;
+static uint64_t lin_bytes;
+static pthread_mutex_t lin_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t
+linear_limit(void)
+{
+	double max = arc_c_max / 10.0, tx, k;
+
+	if (files_phase != F_WRITE)
+		return (arc_c / 32);
+	tx = 1e9 * 131072 / (phases[F_WRITE].mibs * 1048576);
+	k = tx / 500000;			/* zfs_delay_scale */
+	return (arc_c / 32 + (uint64_t)((0.6 * max + k * max) / (1 + k)));
+}
+
+/* Drops the oldest until they fit in limit. */
+static void
+linear_trim(worker_t *w, uint64_t limit)
+{
+	for (;;) {
+		void *b;
+		int z;
+
+		pthread_mutex_lock(&lin_lock);
+		if (lin_bytes <= limit || lin_head == lin_tail) {
+			pthread_mutex_unlock(&lin_lock);
+			return;
+		}
+		b = lin[lin_head % 65536].buf;
+		z = lin[lin_head++ % 65536].z;
+		lin_bytes -= zio_sizes[z];
+		pthread_mutex_unlock(&lin_lock);
+		xfree(w, c_ziobuf[z], b, zio_sizes[z], OP_ZIO);
+		arc_size -= zio_sizes[z];
+	}
+}
+
+static void
+linear_add(worker_t *w, size_t size)
+{
+	int z = 0;
+	void *b;
+
+	while (zio_sizes[z] < size)
+		z++;
+	arc_sim_get(zio_sizes[z]);
+	arc_size += zio_sizes[z];
+	b = xalloc(w, c_ziobuf[z], zio_sizes[z], OP_ZIO, KM_SLEEP);
+	pthread_mutex_lock(&lin_lock);
+	if (lin_tail - lin_head >= 65536)
+		panic("too many linear buffers");
+	lin[lin_tail % 65536].buf = b;
+	lin[lin_tail++ % 65536].z = z;
+	lin_bytes += zio_sizes[z];
+	pthread_mutex_unlock(&lin_lock);
+	linear_trim(w, linear_limit());
+}
+extern uint64_t spl_abd_data_throttles, spl_abd_data_throttle_timeouts;
+
+static void *
+files_main(void *unused)
+{
+	worker_t *w = worker_new();
+	sim_role = w->role = "files";
+	int p;
+
+	(void) unused;
+	while ((p = files_phase) <= F_READ && !stopping) {
+		if (p < 0 || files_done >= 6144ULL << 20 || files_done >=
+		    (now_ns() - files_t0) / 1e9 * phases[p].mibs * 1048576) {
+			IOSleep(1);
+			continue;
+		}
+		files_done += 131072;
+		void *zio = xalloc(w, c_zio, SZ_ZIO, OP_SMALL, KM_SLEEP);
+		linear_add(w, 131072);
+		arc_insert(w, block_new(w, 131072, -1));
+		xfree(w, c_zio, zio, SZ_ZIO, OP_SMALL);
+	}
+	return (NULL);
+}
+
+static void *
+small_main(void *unused)
+{
+	static struct { void *z, *d, *b, *s; } v[SMALL_FILES];
+	worker_t *w = worker_new();
+	sim_role = w->role = "small";
+
+	(void) unused;
+	while (files_phase < F_SMALL && !stopping)
+		IOSleep(5);
+	for (int i = 0; i < SMALL_FILES && !stopping; i++) {
+		v[i].z = xalloc(w, c_znode, SZ_ZNODE, OP_SMALL, KM_SLEEP);
+		v[i].d = xalloc(w, c_dnode, SZ_DNODE, OP_SMALL, KM_SLEEP);
+		v[i].b = xalloc(w, c_dbuf, SZ_DBUF, OP_SMALL, KM_SLEEP);
+		v[i].s = xalloc(w, c_sa, SZ_SA, OP_SMALL, KM_SLEEP);
+		linear_add(w, 1024 * (1 + i % 32));
+		arc_insert(w, block_new(w, 1024 * (1 + i % 32), -1));
+		if (i % 30 == 29)
+			IOSleep(3);
+	}
+	while (files_phase < F_DELETE && !stopping)
+		IOSleep(5);
+	for (int i = 0; i < SMALL_FILES; i++) {
+		if (v[i].z == NULL)
+			continue;
+		xfree(w, c_znode, v[i].z, SZ_ZNODE, OP_SMALL);
+		xfree(w, c_dnode, v[i].d, SZ_DNODE, OP_SMALL);
+		xfree(w, c_dbuf, v[i].b, SZ_DBUF, OP_SMALL);
+		xfree(w, c_sa, v[i].s, SZ_SA, OP_SMALL);
+	}
+	/* The files' blocks go when the deletion is synced. */
+	while (files_phase < F_IDLE && !stopping)
+		IOSleep(5);
+	keep_one_in = 0;
+	linear_trim(w, 0);
+	while (arc_size > 0 && arc_evict_one(w))
+		;
+	return (NULL);
+}
+
+static void
+files_run(void)
+{
+	FILE *f = series != NULL ? fopen(series, "w") : NULL;
+	double start = now_ns() / 1e9, drained = -1;
+
+	if (series != NULL && f == NULL)
+		panic("can't write %s", series);
+	if (f != NULL)
+		fprintf(f, "t,phase,arc,target,held,shared,private,depot,"
+		    "slab_free,spl_free,timeouts\n");
+	printf("FILES phase       s  ARC max held max held end held-ARC "
+	    "XNU allocs  frees timeouts\n");
+	for (int p = 0; p < F_END; p++) {
+		double arc_hi = 0, held_hi = 0, held = 0, gap = 0, t;
+		uint64_t a = sim_mem.allocs, fr = sim_mem.frees;
+		uint64_t to = spl_abd_data_throttle_timeouts;
+		int n = 0;
+
+		files_done = 0;
+		files_t0 = now_ns();
+		files_phase = p;
+		do {
+			where_t wh = { 0 };
+			double arc = arc_size / 1048576.0;
+			held = (sim_mem.shared + sim_mem.private_) / 1048576.0;
+			t = (now_ns() - files_t0) / 1e9;
+			caches_where(&wh);
+			if (f != NULL)
+				fprintf(f, "%.2f,%s,%.0f,%.0f,%.0f,%.0f,%.0f,"
+				    "%.0f,%.0f,%.0f,%llu\n",
+				    now_ns() / 1e9 - start, phases[p].name, arc,
+				    arc_c / 1048576.0, held,
+				    sim_mem.shared / 1048576.0,
+				    sim_mem.private_ / 1048576.0,
+				    wh.depot / 1048576.0,
+				    wh.slab_free / 1048576.0,
+				    spl_free_wrapper() / 1048576.0,
+				    spl_abd_data_throttle_timeouts);
+			arc_hi = MAX(arc_hi, arc);
+			held_hi = MAX(held_hi, held);
+			gap += held - arc;
+			n++;
+			if (p == F_IDLE && drained < 0 && held < 1024)
+				drained = t;
+			IOSleep(100);
+		} while (t < phases[p].secs ||
+		    (p <= F_READ && files_done < 6144ULL << 20));
+		printf("FILES %-8s %5.1f %8.0f %8.0f %8.0f %8.0f %10llu %6llu "
+		    "%8llu\n", phases[p].name, t, arc_hi, held_hi, held,
+		    gap / n, sim_mem.allocs - a, sim_mem.frees - fr,
+		    spl_abd_data_throttle_timeouts - to);
+	}
+	printf("FILES held under 1024 MiB %.1f s after the ARC emptied\n",
+	    drained);
+	if (f != NULL)
+		fclose(f);
 }
 
 /* ---- reporting ---- */
@@ -934,13 +1142,14 @@ usage(void)
 {
 	fprintf(stderr,
 "usage: splbench [options] [arc|txg|vnode|mixed|swing|pressure|squeeze|frag|\n"
-"           freeze|copy]\n"
+"           freeze|copy|files]\n"
 "  -t SECS   measured time (10)        -w SECS   warm-up (5)\n"
 "  -j N      reader threads (4)        -s SEED   random seed (1)\n"
 "  -m GIB    simulated RAM (8)         -a MIB    ARC target (from RAM)\n"
 "  -W N      spl_frag_max_walk (1000)  -M PCT    metadata blocks (30)\n"
 "  -k N      1 in N evictions spares the block, 0 for never (8)\n"
-"  -x A,B,C,D  XNU cost, ns: alloc, alloc per page, free, free per page\n"
+"  -x A,B,C,D  XNU cost, ns: alloc, alloc per page, free, free per page;\n"
+"            four more for IOMallocData, else the same\n"
 "  -T N      divide 15 s maintenance timers by N (15)\n"
 "  -L PPM    pretend the stack is low this often (0)\n"
 "  -R MS     time between ARC reclaim passes (500)\n"
@@ -978,9 +1187,15 @@ main(int argc, char **argv)
 		case 'M': meta_pct = atoi(optarg); break;
 		case 'k': keep_one_in = atoi(optarg); break;
 		case 'x':
-			if (sscanf(optarg, "%llu,%llu,%llu,%llu",
-			    &sim.alloc_ns, &sim.alloc_page_ns, &sim.free_ns,
-			    &sim.free_page_ns) != 4)
+			c = sscanf(optarg, "%llu,%llu,%llu,%llu,%llu,%llu,"
+			    "%llu,%llu", &sim.cost[0].alloc,
+			    &sim.cost[0].alloc_page, &sim.cost[0].free,
+			    &sim.cost[0].free_page, &sim.cost[1].alloc,
+			    &sim.cost[1].alloc_page, &sim.cost[1].free,
+			    &sim.cost[1].free_page);
+			if (c == 4)
+				sim.cost[1] = sim.cost[0];
+			else if (c != 8)
 				usage();
 			break;
 		case 'T': sim.timer_speedup = atoi(optarg); break;
@@ -1003,7 +1218,8 @@ main(int argc, char **argv)
 	int mixed = !strcmp(load, "mixed") || !strcmp(load, "swing") ||
 	    !strcmp(load, "squeeze") ||
 	    !strcmp(load, "pressure");
-	int vm_load = !strcmp(load, "freeze") || !strcmp(load, "copy");
+	int files = !strcmp(load, "files");
+	int vm_load = !strcmp(load, "freeze") || !strcmp(load, "copy") || files;
 	if (!mixed && strcmp(load, "arc") && strcmp(load, "frag") && strcmp(load, "txg") &&
 	    strcmp(load, "vnode") && !vm_load)
 		usage();
@@ -1038,10 +1254,11 @@ main(int argc, char **argv)
 		xnu_vm_start(1);
 		arc_sim_start(arc_mib << 20);
 		copy_threads = readers;
-		for (int i = 0; i < readers; i++)
-			GO(copy_main);
-		GO(dirty_main);
-		GO(vnode_main);
+		for (int i = 0; i < (files ? 3 : readers); i++)
+			GO(files ? files_main : copy_main);
+		GO(files ? small_main : dirty_main);
+		if (!files)
+			GO(vnode_main);
 	} else if (old_arc) {
 		GO(reclaim_main);
 	} else {
@@ -1073,7 +1290,9 @@ main(int argc, char **argv)
 	}
 	sim_reset_stats();
 	measuring = 1;
-	if (vm_load)
+	if (files)
+		files_run();
+	else if (vm_load)
 		watch(secs, !strcmp(load, "freeze") ? 4 : 0);
 	/* Sample memory throughout: the end of a run is one arbitrary moment. */
 	where_t wh = { 0 };

@@ -1,7 +1,10 @@
 /*
- * A small model of XNU's side: two size-limited kernel maps behind one lock,
- * a cost per call and per page, and memory-pressure signals.  The costs are
- * placeholders until they're measured in a real kernel.
+ * A small model of XNU's side: two size-limited kernel maps, each with its own
+ * lock and its own cost per call and per page, and memory-pressure signals.
+ * Intel's costs were measured on a Mac mini (mac/alloc.d, results/mac/cost1):
+ * the CPU time of each call.  Only 64K was seen in the private map, so how its
+ * cost divides between the call and the pages is assumed.  Apple silicon's are
+ * placeholders.
  */
 #include <sys/mman.h>
 #include <sys/kmem_impl.h>
@@ -11,8 +14,11 @@
 
 sim_config_t sim = {
 	.ram = 8ULL << 30,
-	.alloc_ns = 2000, .alloc_page_ns = 300,
-	.free_ns = 2000, .free_page_ns = 500,
+#ifdef SIM_INTEL
+	.cost = { { 22000, 300, 11000, 195 }, { 45000, 300, 60000, 195 } },
+#else
+	.cost = { { 2000, 300, 2000, 500 }, { 2000, 300, 2000, 500 } },
+#endif
 	.timer_speedup = 15,
 };
 sim_mem_t sim_mem;
@@ -27,7 +33,10 @@ uint64_t spl_data_private_memory, spl_data_shared_memory;
 uint64_t spl_shared_mem_allocated, spl_private_mem_allocated;
 unsigned int max_ncpus, boot_ncpus, num_ecores;
 
-static pthread_mutex_t map_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t map_locks[2] = {
+	PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER };
+/* For the pools of host memory and sim_mem; never held for long. */
+static pthread_mutex_t host_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /*
  * Freed blocks are kept by size and reused, so host page faults don't end up
@@ -38,6 +47,7 @@ struct pool { size_t size; struct blk *head; };
 static struct pool pools[256];
 static size_t pooled;
 #define	POOL_MAX	(1ULL << 30)
+#define	HOST_ALIGN	16384UL
 
 static struct pool *
 pool_for(size_t size)
@@ -67,10 +77,11 @@ host_alloc(size_t size)
 		pooled -= size;
 		return (p);
 	}
-	size_t big = size + PAGE_SIZE;
+	/* vmem_init() asks for 16K alignment, whatever the page size. */
+	size_t big = size + HOST_ALIGN;
 	char *q = mmap(NULL, big, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
 	if (q == MAP_FAILED) return (NULL);
-	char *al = (char *)(((uintptr_t)q + PAGE_SIZE - 1) & ~(uintptr_t)(PAGE_SIZE - 1));
+	char *al = (char *)(((uintptr_t)q + HOST_ALIGN - 1) & ~(uintptr_t)(HOST_ALIGN - 1));
 	if (al > q) munmap(q, al - q);
 	size_t tail = big - (al - q) - size, sz4 = (size + 4095) & ~4095UL;
 	tail = (q + big) - (al + sz4);
@@ -139,7 +150,8 @@ sim_block_report(void)
 static void *
 xnu_alloc(size_t size, uint64_t *map)
 {
-	uint64_t t0, t1;
+	int m = map == &sim_mem.private_;
+	uint64_t t0, t1, ns = sim.cost[m].alloc;
 	void *p = NULL;
 	if (sim.full_vm)
 		xnu_vm_page_wait(size);
@@ -147,8 +159,9 @@ xnu_alloc(size_t size, uint64_t *map)
 		page_wait(size);
 	t0 = now_ns();
 
-	pthread_mutex_lock(&map_lock);
+	pthread_mutex_lock(&map_locks[m]);
 	t1 = now_ns();
+	pthread_mutex_lock(&host_lock);
 	/* Each map holds 2/7 of RAM, as spl_start() describes. */
 	if (*map + size <= sim.ram / 7 * 2 &&
 	    (sim.full_vm || used() + size <= sim.ram))
@@ -159,33 +172,37 @@ xnu_alloc(size_t size, uint64_t *map)
 		sim_mem.alloc_bytes += size;
 		sim_mem.peak = MAX(sim_mem.peak,
 		    sim_mem.shared + sim_mem.private_);
-		spin_ns(sim.alloc_ns +
-		    sim.alloc_page_ns * howmany(size, PAGE_SIZE));
+		ns += sim.cost[m].alloc_page * howmany(size, PAGE_SIZE);
 	} else {
 		sim_mem.fails++;
-		spin_ns(sim.alloc_ns);
 	}
 	sim_mem.map_wait_ns += t1 - t0;
-	sim_mem.map_busy_ns += now_ns() - t1;
-	pthread_mutex_unlock(&map_lock);
+	sim_mem.map_busy_ns += ns;
+	pthread_mutex_unlock(&host_lock);
+	spin_ns(ns);
+	pthread_mutex_unlock(&map_locks[m]);
 	return (p);
 }
 
 static void
 xnu_free(void *p, size_t size, uint64_t *map)
 {
-	uint64_t t0 = now_ns(), t1;
+	int m = map == &sim_mem.private_;
+	uint64_t t0 = now_ns(), t1, ns = sim.cost[m].free +
+	    sim.cost[m].free_page * howmany(size, PAGE_SIZE);
 
-	pthread_mutex_lock(&map_lock);
+	pthread_mutex_lock(&map_locks[m]);
 	t1 = now_ns();
+	pthread_mutex_lock(&host_lock);
 	host_free(p, size);
 	__atomic_fetch_sub(map, size, __ATOMIC_RELAXED);
 	sim_mem.frees++;
 	sim_mem.free_bytes += size;
-	spin_ns(sim.free_ns + sim.free_page_ns * howmany(size, PAGE_SIZE));
 	sim_mem.map_wait_ns += t1 - t0;
-	sim_mem.map_busy_ns += now_ns() - t1;
-	pthread_mutex_unlock(&map_lock);
+	sim_mem.map_busy_ns += ns;
+	pthread_mutex_unlock(&host_lock);
+	spin_ns(ns);
+	pthread_mutex_unlock(&map_locks[m]);
 }
 
 void *
@@ -194,7 +211,8 @@ IOMallocAligned(size_t size, size_t align)
 	void *p = xnu_alloc(size, &sim_mem.shared);
 
 	if (p != NULL && ((uintptr_t)p & (align - 1)) != 0)
-		panic("IOMallocAligned: host gave poor alignment");
+		panic("IOMallocAligned: host gave %p for %zu bytes aligned to "
+		    "%zu", p, size, align);
 	return (p);
 }
 void IOFreeAligned(void *p, size_t s) { xnu_free(p, s, &sim_mem.shared); }
@@ -341,11 +359,11 @@ sim_reset_stats(void)
 		ls->contended = ls->wait_ns = 0;
 		mutex_exit(&v->vm_lock);
 	}
-	pthread_mutex_lock(&map_lock);
+	pthread_mutex_lock(&host_lock);
 	sim_mem.allocs = sim_mem.frees = sim_mem.fails = 0;
 	sim_mem.alloc_bytes = sim_mem.free_bytes = 0;
 	sim_mem.map_wait_ns = sim_mem.map_busy_ns = 0;
-	pthread_mutex_unlock(&map_lock);
+	pthread_mutex_unlock(&host_lock);
 }
 
 int

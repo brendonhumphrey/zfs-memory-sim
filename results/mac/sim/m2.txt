@@ -1,0 +1,63 @@
+splbench: load files, 16 GiB RAM, walk limit 1000, seed 2; 271 MiB held at startup
+FILES phase       s  ARC max held max held end held-ARC XNU allocs  frees timeouts
+FILES write     18.8     2737     2968     2968      217      45233   3312        0
+FILES read      16.5     2737     3040     3040      543       1300    121        0
+FILES small      4.5     2502     3240     3240      694       6677    780        0
+FILES delete     4.0     2460     3143     3003      546          0   1122        0
+FILES idle      40.1     2460     3003      460     2189          0  42081        0
+FILES held under 1024 MiB 28.6 s after the ARC emptied
+
+1502 blocks/s, 87928 allocator calls/s, 0 failed
+
+  latency, ns               count     mean      p50      p99     p99.9        max
+  alloc  abd_chunk         3280728     2098      255    57343    180223     728025
+  free   abd_chunk         3280668      139      119      287      1919      70112
+  alloc  zio_buf            128305     3579      351    90111    147455     606212
+  free   zio_buf            128305      327      223     1791     18431      76709
+  alloc  small              346610     1319      223    36863     73727     144383
+  free   small              346601      141      119      383     12287     107023
+
+  lock hold, ns             count     mean      p50      p99     p99.9        max
+         bucket_heap         45476      190      111      767     15359     674178
+                        contended 27, waited 0.1 ms
+         heap                43838      180      111      511     15359     604755
+                        contended 67, waited 0.1 ms
+         abd_cache         1341364      198      119      639      7679   38820451
+                        contended 1027, waited 2.6 ms
+         spl_default_arena       5333      750      191     5631     18431     179216
+                        contended 0, waited 0.0 ms
+         bucket_4096          8627       40       35      111       287      11375
+                        contended 0, waited 0.0 ms
+         bucket_8192          8627       36       35      119       207        299
+                        contended 0, waited 0.0 ms
+         bucket_16384        11460       87       35      575      1151      77416
+                        contended 0, waited 0.0 ms
+         bucket_32768        26145      219      143     1151     15359     537482
+                        contended 6, waited 0.0 ms
+         bucket_65536         8627       40       35      143       447       3687
+                        contended 0, waited 0.0 ms
+         bucket_131072       15109      105       39      447      3839     200877
+                        contended 6, waited 0.0 ms
+         bucket_262144        8636       39       35      143       319        462
+                        contended 0, waited 0.0 ms
+         bucket_524288        8627       38       35      127       319       4552
+                        contended 0, waited 0.0 ms
+         bucket_1048576       8627       41       35      143       207      19071
+                        contended 0, waited 0.0 ms
+         bucket_2097152       8627       36       35      127       191        359
+                        contended 0, waited 0.0 ms
+         bucket_4194304       8630       39       35      143       415        461
+                        contended 0, waited 0.0 ms
+         bucket_8388608       8627       37       35      143       207        453
+                        contended 0, waited 0.0 ms
+         bucket_16777216       3541       48       31      191       447      10597
+                        contended 0, waited 0.0 ms
+
+  XNU: 53210 allocs, 47418 frees, 0 failed; map lock busy 6%, queued 1227 ms
+  held: shared 456 MiB, private 3 MiB, peak 3240 MiB; on average 459 MiB for 0 MiB in the ARC
+  average MiB: live objects 0, idle in the depot 0, free inside slabs 0, slabs in all 4
+  bucket_heap: 210 MiB in use of 312, up to 105 free segments, longest list 84
+  free-list steps 45231, gave up 0; vba slow path 0 of 10830; ARC shrinks 0, evictions 83106
+  timeouts left after teardown: 0
+  after teardown XNU still counts 262140 KiB
+rc=0

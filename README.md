@@ -7,6 +7,7 @@ on a model of the rest of the Mac's memory. For trying changes to kmem, vmem,
     make                       # macOS or Linux; clones the fork if need be
     ./build/splbench copy      # copying files; also: freeze, and others below
     ./build/splbench -h        # options
+    make INTEL=1               # an Intel Mac: 4K pages, the SPL's x86 code
 
 What we learned with it, and in a real macOS VM: [docs/FINDINGS.md](docs/FINDINGS.md).
 
@@ -17,7 +18,7 @@ What we learned with it, and in a real macOS VM: [docs/FINDINGS.md](docs/FINDING
 | **ZFS's own code** | `spl-kmem.c`, `spl-vmem.c`, `spl-seg_kmem.c`, `spl-list.c` and `avl.c`, whole and unmodified. From `arc.c` and `arc_os.c`, the 14 functions that size and shrink the ARC, `arc_reclaim_thread()` included, copied out at build time by `tools/arc-extract.sh` |
 | **Modelled on XNU's source** | free-page target and reserve, waiting for a page, taking file cache, compressing, swapping, the pressure level (`sim/xnu_vm.c`) |
 | **Speeds measured in a VM** | compressor and swap; how well data compresses |
-| **Made up** | the ARC's lists (one, oldest first), what the loads do, what a call into XNU costs (`-x`) |
+| **Made up** | the ARC's lists (one, oldest first), what the loads do, what a call into XNU costs on Apple silicon (`-x`); on Intel it was measured |
 | **Not there** | CPU time and scheduling, disks, the GUI, Intel's cost of unmapping memory, jetsam |
 
 So use it for where memory goes and when. It can't say how fast anything is, or
@@ -52,6 +53,10 @@ three in `upstream/`.
 | longest pause, unpatched | 5.3 to 17.1 s | 4.0 to 4.1 s |
 | longest pause, with the commits | 3.4 to 5.7 s | 4.2 s |
 
+These are from before the struct sizes were corrected (see the next section).
+With them, one run each way holds at most 2,024 and 3,042 MiB instead of 1,975 and
+3,035, and the level is raised for the same time.
+
 Nothing in ZFS's code was adjusted to get this. The model of XNU was, once: it
 first refilled free memory as soon as it dropped, and the VM showed that XNU
 lets it fall about 500 pages first. The rate of copying (`-C 300`) and the
@@ -68,6 +73,43 @@ memory other programs use (`-A`) were chosen to suit the VM.
 - We tried two more fixes that failed in the VM. It would have warned us off
   `patches/12-hold-still` (no better), but not `patches/10-pace-cuts`: here that
   stops the collapses, and in the VM it didn't.
+
+## Against a real Mac's IO
+
+A Mac mini (2018, 6-core i7, 16 GB, macOS 15.8.5) with the unpatched kext at
+`f32ce21fb` and a pool on a USB SSD, against `make INTEL=1` on the same Mac.
+`mac/load.sh` writes 6 GiB, reads it back, makes 30,000 small files and deletes
+everything; the `files` load does the same here. No memory pressure in either.
+
+| | mini, three runs | simulator, two seeds |
+|---|---|---|
+| most in the ARC | 2,676 to 2,690 MiB | 2,738 and 2,737 MiB |
+| most in the private map (`IOMallocData`) | 2,517 to 2,574 MiB | 2,444 and 2,442 MiB |
+| most in the shared map (`IOMallocAligned`) | 890 to 1,107 MiB | 797 and 798 MiB |
+| held under 1 GiB, after the ARC emptied | 21.9 and 27.3 s | 28.6 and 28.6 s |
+| one-second waits in `abd_data_throttle()` | 6, 3 and 0 | none |
+
+- **Good:** the ARC, ABD memory, and how long the magazines keep it once the ARC
+  lets go.
+- **Still low:** the shared map, by 10% to 30%. The simulator has the ARC's
+  linear copies (dirty data and the dbuf cache, sized by ZFS's own rules) and
+  the per-file structs, at the sizes the kext reports. It doesn't have ZFS's
+  hundred or so smaller caches.
+- The mini reaches the private map's 110% ceiling (2,574 MiB), where
+  `abd_data_throttle()` waits; on Intel the simulator stops just short of it.
+- XNU's costs hardly matter to where memory goes. Before the linear copies were
+  added, four times the measured costs moved the drain from 28 to 33.5 s, and
+  the old guesses to 26.6 s (`results/mac/sim/first`).
+
+A 64K span costs about 50 to 63 us of CPU to get from `IOMallocData` and 63 to
+74 us to give back (`mac/alloc.d`, two runs). The old guesses were 7 and 10.
+
+The load is for a Mac kept awake: `caffeinate -i` lets one that nobody is using
+fall asleep in the middle of a run, which looks like very slow IO. `load.sh`
+checks for it.
+
+    sudo mac/load.sh OUTDIR [trace]     # needs the kext, a pool called spltest,
+    tools/real.py OUTDIR                # and tools/record.c built as mac/record
 
 ## Trying a change
 
@@ -98,6 +140,7 @@ of whatever you give `-m`. `-m 32` needs a machine with memory to spare. Only
 |---|---|
 | `copy` | Files read and written at a steady rate, with transaction groups, while apps hold memory |
 | `freeze` | `copy`, while four programs take 2.5 GB each as fast as they can, keep it 2 s, and start again. A heartbeat measures pauses |
+| `files` | `mac/load.sh` in miniature: files written, read and deleted. Takes about 85 s |
 | `arc`, `txg`, `vnode`, `mixed` | One part of ZFS's allocation each, or all three |
 | `swing` | `mixed`, with the ARC flushed to a quarter and refilled every second |
 | `pressure`, `squeeze` | `mixed`, with another program taking memory |
@@ -138,11 +181,12 @@ an ARC between 821 and 2,232 MiB.
 
 ## Files
 
+- `mac/`: real loads and DTrace timings for a Mac with the kext
 - `sim/`, `shim/`, `linux/`: the simulated kernel; `load/`: the loads
 - `upstream/`: three commits, ready to send
 - `patches/`: everything tried, good and bad
 - `vm/`: scripts that run a test kext in a macOS VM
-- `results/sim`, `results/vm`: the numbers behind the table
+- `results/sim`, `results/vm`: the numbers behind the table; `results/mac`: the mini's
 - `tools/`: `courses.py` and `figure.py` for `copy`; `stalls.py`, `copies.py` and
   `dumps.py` read VM runs, some of which need spindumps too big to include
 

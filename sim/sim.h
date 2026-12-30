@@ -6,8 +6,12 @@
 
 typedef struct sim_config {
 	uint64_t ram;			/* bytes of simulated RAM */
-	/* Cost of a call into XNU's VM, charged under one map lock. */
-	uint64_t alloc_ns, alloc_page_ns, free_ns, free_page_ns;
+	/*
+	 * Cost of a call into XNU's VM, charged under that map's lock.
+	 * [0]: the shared map, IOMallocAligned; [1]: the private one,
+	 * IOMallocData.
+	 */
+	struct { uint64_t alloc, alloc_page, free, free_page; } cost[2];
 	unsigned timer_speedup;		/* divides the 15 s maintenance timers */
 	unsigned lowstack_ppm;		/* how often to pretend the stack is low */
 	int level_only;			/* raise the level, never want pages */
@@ -78,7 +82,7 @@ int sim_arena_info(const char *name, arena_info_t *);
 /* ---- ZFS's own ARC reclaim code: sim/arc_real.c ---- */
 extern _Atomic int64_t arc_size;
 extern uint64_t arc_c, arc_c_min, arc_c_max;
-extern int arc_no_grow, arc_warm;
+extern boolean_t arc_no_grow, arc_warm;
 extern _Atomic uint64_t arc_evictions, arc_evicted_bytes;
 void arc_sim_start(uint64_t max);	/* 0: ZFS's default */
 void arc_sim_stop(void);

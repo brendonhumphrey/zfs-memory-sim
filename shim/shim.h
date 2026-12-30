@@ -29,12 +29,16 @@
 
 #define	_KERNEL 1
 
-/* The simulated machine has Apple silicon's 16K pages. */
+/* Apple silicon's 16K pages, or an Intel Mac's 4K (make INTEL=1). */
 #undef PAGE_SIZE
 #undef PAGE_SHIFT
 #undef PAGE_MASK
+#ifdef SIM_INTEL
+#define	PAGE_SHIFT	12
+#else
 #define	PAGE_SHIFT	14
-#define	PAGE_SIZE	16384UL
+#endif
+#define	PAGE_SIZE	(1UL << PAGE_SHIFT)
 #define	PAGE_MASK	(PAGE_SIZE - 1)
 #define	btop(x)		((x) >> PAGE_SHIFT)
 

@@ -1,0 +1,18 @@
+2048+0 records in
+2048+0 records out
+2147483648 bytes transferred in 19.464773 secs (110326673 bytes/sec)
+2048+0 records in
+2048+0 records out
+2147483648 bytes transferred in 19.478208 secs (110250576 bytes/sec)
+2048+0 records in
+2048+0 records out
+2147483648 bytes transferred in 19.504278 secs (110103212 bytes/sec)
+2048+0 records in
+2048+0 records out
+2147483648 bytes transferred in 15.553337 secs (138072212 bytes/sec)
+2048+0 records in
+2048+0 records out
+2147483648 bytes transferred in 15.594114 secs (137711168 bytes/sec)
+2048+0 records in
+2048+0 records out
+2147483648 bytes transferred in 15.620126 secs (137481839 bytes/sec)

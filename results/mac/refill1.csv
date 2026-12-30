@@ -1,0 +1,7 @@
+case,waited_s,held_mib,arc_mib,write_s,throttle_timeouts,arc_throttles
+held,5,3138,9,23.7,0,19
+drained,24,946,4,19.4,0,37
+held,5,3268,9,21.6,0,27
+drained,15,987,10,20.6,0,22
+held,5,3111,9,21.0,0,18
+drained,29,472,10,21.3,0,70
