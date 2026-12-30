@@ -143,8 +143,8 @@ simulator. Nothing panicked, and the pool stayed healthy.
 - First it's **return**. The ARC empties at once, but the chunks stay in the
   magazines for 15 to 30 s, while the Mac swaps out 1 to 24 GiB.
 - Then it's **fragmentation in vmem**. When the magazines do empty, over 80% of
-  the arena's 64K spans is free, but the spans can't go back while any chunk in
-  them is in use. That lasted about 10 s, until the ARC grew into them again.
+  the arena's 64K spans is free, but a span can't go back while any chunk in it
+  is in use, or idle in a magazine. That lasted about 10 s, until the ARC grew into them again.
   In all seven runs the private map stayed at 1,015 to 1,657 MiB with 180 to 360
   in the ARC; the free part was measured in one of them.
 - Few of the waits for a page are the SPL's own: 83 `vm_page_wait()` calls under
@@ -261,6 +261,92 @@ may leave it half stopped, as it did here.
     sudo REAP=5000 mac/pressure.sh OUTDIR 14000 3 3
     tools/intervals.py OUTDIR...
     tools/observations.py   # the graphs, as SVG
+
+## What holds the ABD spans
+
+`mac/spans.d` follows every ABD chunk in one of every 16 megabytes, beside
+`mac/pressure.sh`; `tools/spans.py` replays that against the spans. The first run's
+trace is kept with the results; the others' were left out for their size. Two runs at 14 GB
+and 15 s. No span was ever given back with a chunk in it, as it should be.
+
+| when the most was stuck | run 1 | run 2 |
+|---|---|---|
+| chunks left in a span, of 16 | 4.0 | 4.5 |
+| spans with four chunks or fewer | 65% | 59% |
+| spans held only by chunks idle in magazines | 47% | 48% |
+| chunks in use that are the ARC's 128K blocks | 97% | 98% |
+| age of the chunks in use: median, 95% under | 0.4, 0.7 s | 0.4, 0.7 s |
+| chunks in use from before the pressure | 2% | 1% |
+
+- **Nothing old holds them.** The ARC is down to 150 to 250 MiB and turns that over in
+  under a second.
+- **The same few pages go round.** In the last seconds of the pressure 97.9% to 100% of
+  the chunks allocated came from a magazine. In run 1 that was 4,350 traced pages, used
+  eight times each in 7 s. They're scattered over the spans, from when the ARC was large,
+  and never go back to the arena, which could pack them.
+- So grouping chunks by lifetime wouldn't help this load: they're all short-lived. Making
+  the reused chunks go back to the arena does: see the next section.
+- About three quarters of the traced imports from macOS were given back within 1 ms (9,735
+  of 12,880, and 7,668 of 10,335), mostly while the arena was filling. Two threads
+  importing at once would do that; the cause wasn't looked into.
+- One load, reading and writing large files in sequence. Metadata, or small files that stay
+  open, could leave older chunks behind. The traced share of the arena wasn't even: scaled
+  up, it's 96% of the real size in run 1 and 56% in run 2, so compare the percentages.
+
+### Sending the chunks back to the arena
+
+The SPL already has a switch for this, off by default:
+`kstat.spl.misc.spl_misc.kmem_free_to_slab_when_fragmented`. With it, a chunk freed when
+the CPU's magazine is full goes to the arena if at least an eighth of the arena, or 1 GiB,
+is free. By turns in one boot, reaping every 15 s:
+
+| | off | on |
+|---|---|---|
+| **14 GB taken three times** | two runs | three runs, one traced |
+| least left in the private map | 593, 879 MiB | 193, 141, 155 MiB |
+| the same in the eight earlier runs without it | 1,016 to 2,015 MiB | |
+| least held in all | 1,067, 1,344 MiB | 670, 616, 706 MiB |
+| from the ARC's collapse until held is under 2,500 MiB | 19.7, 17.2 s | 28.0, 18.8, 27.0 s |
+| from the end until the ARC is over 2,400 MiB | 16.6, 23.5 s | 17.8, 19.3, 17.1 s |
+| swapped out, without the traced run | 11.8, 17.8 GB | 14.1, 13.1 GB |
+| **No pressure** | three runs | three runs |
+| ARC, on average | 2,563, 2,559, 2,529 MiB | 2,665, 2,450, 2,637 MiB |
+| `kernel_task` CPU | 21.0, 23.8, 22.4 s | 22.7, 22.6, 24.7 s |
+
+- **It frees nearly all of the stuck memory**, down to about what the ARC is using, at no
+  cost that shows here.
+- **It doesn't make memory go back sooner.** Chunks idle in magazines count as in use, so
+  until a reap empties the magazines the arena doesn't look fragmented.
+- Threads waited out `abd_data_throttle()` in two calm runs, 8 times with the switch on
+  and 29 with it off. Both began with the private map at or near its ceiling (2,554 and
+  2,575 MiB) after the files were written, so that isn't the switch's doing. No earlier run
+  here did it. Each wait is up to a second.
+- Not tried: with a shorter reap interval, small files or metadata, Apple silicon, or for
+  longer than a couple of minutes. The switch applies to every cache, not only this one.
+
+### With reaping every 5 s as well
+
+One setting for how long memory waits in the magazines, one for what stays stuck after.
+14 GB of pressure (`tools/stuck.py`, timed from the ARC falling under 1,000 MiB):
+
+| | stock: 15 s, off | 15 s, on | 5 s, off | 5 s, on |
+|---|---|---|---|---|
+| runs, over so many restarts | 4, 2 | 2, 1 | 4, 2 | 3, 1 |
+| until 500 MiB is back | 16.9 to 27.7 s | 19.3, 29.2 s | 6.1 to 8.3 s | 0.3, 5.9, 9.5 s |
+| held, on average over 25 s | 2,731 to 3,159 MiB | 2,692, 3,087 | 1,846 to 2,218 | 1,309, 1,444, 1,722 |
+| least left in the private map | 593 to 2,015 MiB | 193, 141 | 648 to 960 | 53, 172, 126 |
+| swapped out | 11.8 to 17.8 GB | 14.1, 13.1 | 8.7 to 10.7 | 6.2, 6.6, 6.8 |
+| longest pause | 1.3 to 1.6 s | 1.6, 1.2 | 1.6 to 1.9 | 1.6, 1.6, 1.8 |
+| from the end until the ARC is over 2,400 MiB | 9.4 to 23.5 s | 17.8, 19.3 s | 9.7 to 13.1 s | 12.2, 13.3, 11.0 s |
+| ARC with no pressure | 2,399 to 2,563 MiB | 2,450 to 2,665 | 2,298 to 2,515 | 2,336, 2,398 |
+
+- **Together they do both**: memory starts to go back in under 10 s, and nearly all of
+  it goes. ZFS holds about half as much over those 25 s, and the Mac swaps about half
+  as much. In the 0.3 s run a reap happened to fall in the collapse.
+- The pauses are no shorter.
+- With no pressure the ARC was at the lower end of what 5 s gives alone, in two runs. If
+  that's a cost it's a small one, and two runs can't show it.
+- The same limits as above: one load, short runs, one Intel Mac.
 
 ## Trying a change
 

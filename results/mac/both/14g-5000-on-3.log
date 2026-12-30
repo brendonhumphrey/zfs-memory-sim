@@ -1,0 +1,7 @@
+kstat.spl.misc.spl_misc.kmem_reap_interval_ms: 5000 -> 5000
+1798612435.507,record
+1798612450.527,take
+1798612477.644,after
+1798612512.662,end
+mac/pressure.sh: line 57: 52625 Terminated: 15          "$here/record" > "$out/record.csv"
+mac/pressure.sh: line 57: 52626 Terminated: 15          "$here/hog" beat > "$out/beat.csv"

@@ -1,0 +1,6 @@
+1798610693.848,record
+1798610708.864,take
+1798610738.390,after
+1798610773.404,end
+mac/pressure.sh: line 57: 24740 Terminated: 15          "$here/record" > "$out/record.csv"
+mac/pressure.sh: line 57: 24741 Terminated: 15          "$here/hog" beat > "$out/beat.csv"

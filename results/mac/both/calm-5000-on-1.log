@@ -1,0 +1,13 @@
+kstat.spl.misc.spl_misc.kmem_reap_interval_ms: 5000 -> 5000
+1798612546.884,record
+1798612561.902,take
+1798612581.917,after
+1798612616.931,end
+mac/pressure.sh: line 57: 54041 Terminated: 15          "$here/record" > "$out/record.csv"
+mac/pressure.sh: line 57: 54042 Terminated: 15          "$here/hog" beat > "$out/beat.csv"
+mac/pressure.sh: line 57: 54260 Terminated: 15          ( function h () 
+{ 
+    sysctl -n kstat.spl.misc.spl_misc.os_mem_alloc
+}; first=$(h); while [ "$(h)" -gt $((first * 4 / 5)) ]; do
+    sleep 0.1;
+done; sleep 0.3; snap 0 returned )
