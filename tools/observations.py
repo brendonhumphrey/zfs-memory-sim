@@ -78,3 +78,23 @@ for w, c in (('on', BLUE), ('off', ORANGE)):
         s = rec(f'release/calm-1000-{w}-{n}'); print(w, n, 'mean', round(sum(r[2] for r in s) / len(s)))
         o.append(curve([(X(r[0]), Y(r[2])) for r in s if r[0] <= 70], c))
 svg('3-arc-without-pressure', L + W + 30, T + H + 38, o)
+
+# 4. Memory held after the ARC collapses, with both settings; nine runs in one boot
+L, W, H, T, GX, GY = 62, 380, 170, 126, 34, 70
+o = [text(L, 28, 'Memory goes back sooner with quicker reaping, and further with the switch on', 18, INK, weight=600),
+     text(L, 50, 'MiB, by seconds from the ARC\'s collapse. 14 GB of pressure, ending at 23 to 27 s. Every untraced run: two each, three of the last.')]
+o += legend(L, 78, [(BLUE, 'Held by ZFS from macOS', 200), (ORANGE, 'ARC', 80)])
+for i, (s, runs) in enumerate((('15 s, switch off (stock)', ('frag/14g-off-1', 'frag/14g-off-2')), ('15 s, switch on', ('frag/14g-on-1', 'frag/14g-on-2')),
+                               ('5 s, switch off', ('both/14g-5000-off-1', 'both/14g-5000-off-2')), ('5 s, switch on', tuple(f'both/14g-5000-on-{n}' for n in (1, 2, 3))))):
+    x0, y0 = L + i % 2 * (W + GX), T + i // 2 * (H + GY)
+    X = lambda t: x0 + W * (t + 3) / 34
+    Y = lambda v: y0 + H - H * v / 3500
+    o.append(text(x0, y0 - 12, s, 14, INK, weight=600))
+    o += yaxis(x0, W, Y, (0, 1000, 2000, 3000), i % 2 == 0)
+    for t in range(0, 31, 5): o.append(text(X(t), y0 + H + 20, f'{t}' + (' s' if t == 30 else ''), anchor='middle'))
+    rs = []
+    for d in runs:
+        r = rec(d); c = next(x[0] for x in r if x[0] > 15 and x[2] < 1000)
+        rs.append([(t - c, h, a) for t, h, a in r if -3 <= t - c <= 31])
+    for k, c in ((2, ORANGE), (1, BLUE)): o += [curve([(X(r[0]), Y(r[k])) for r in s], c) for s in rs]
+svg('4-reaping-and-the-switch', L + 2 * W + GX + 30, T + 2 * H + GY + 38, o)

@@ -340,6 +340,8 @@ One setting for how long memory waits in the magazines, one for what stays stuck
 | from the end until the ARC is over 2,400 MiB | 9.4 to 23.5 s | 17.8, 19.3 s | 9.7 to 13.1 s | 12.2, 13.3, 11.0 s |
 | ARC with no pressure | 2,399 to 2,563 MiB | 2,450 to 2,665 | 2,298 to 2,515 | 2,336, 2,398 |
 
+![Memory held after the ARC collapses, at 15 and 5 s, with the switch off and on](docs/observations/4-reaping-and-the-switch.png)
+
 - **Together they do both**: memory starts to go back in under 10 s, and nearly all of
   it goes. ZFS holds about half as much over those 25 s, and the Mac swaps about half
   as much. In the 0.3 s run a reap happened to fall in the collapse.
