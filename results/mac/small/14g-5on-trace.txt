@@ -1,0 +1,43 @@
+846643 events;    s   held   ARC | spans MiB  in use  magazines  free
+                   -3   3681  2654 |       678     676          2     0
+                    0   3681  2654 |       764     761          3     0
+                    3   3786  2653 |       764     726         38     0
+                    6   3791  2625 |       764     731         19    14
+                    9   3795  2624 |       764     735         16    14
+                   12   3793  2673 |       764     753          1    10
+                   15   3796  2650 |       764     742         11    10
+                   18   3800  1214 |       764      21        733    10
+                   21   3805  1193 |       764      19        733    12
+                   24   3803  1193 |       764      18        733    14
+                   27   3357  1188 |       443      17         55   371
+                   30   3053  1170 |       166      16          0   149
+                   33   3021  1191 |       151      17          0   134
+                   36   3000  1178 |       142      15          0   127
+                   39   2973  1170 |       132      14          0   118
+                   42   2958  1196 |       125      15          0   110
+                   45   2939  1177 |       118      13          0   105
+                   48   2954  1234 |       110      15          0    95
+                   51   2948  1278 |       107      19          0    88
+                   54   2935  1287 |       103      21          0    82
+                   57   2927  1303 |       100      18          0    82
+                   60   2919  1402 |        96      26          0    70
+                   63   2918  1378 |        95      30          0    64
+                   66   2914  1380 |        93      30          0    64
+                   69   2910  1390 |        93      32          0    62
+                   72   2912  1526 |        93      51          0    43
+                   75   2909  1520 |        92      50          0    43
+                   78   2909  1515 |        91      49          0    42
+traced spans imported 1275, given back within 1 ms 465, given back with chunks in them 0 (should be 0)
+
+At 27 s, 417 spans traced: 443 MiB of spans, 17 in use, 55 in magazines, 371 free; 2.6 chunks a span
+  spans by chunks left: 1: 42%, 2: 22%, 3: 14%, 4: 7%, 5: 6%, 6: 2%, 7: 3%, 8: 2%, 9: 0%, 10: 1%, 11: 0%, 12: 0%, 13: 0%, 14: 0%
+  by chunks in use:     0: 58%, 1: 30%, 2: 8%, 3: 2%, 4: 0%, 5: 1%, 7: 0%
+  held only by magazines 58%
+  in use: ARC, write, 4K 91%; ARC, read, 64K 3%; ARC, read, 4K 2%; ARC, write, 64K 1%; ARC, write, 32K 1%; ARC, read, 32K 0%; ARC, read, 12K 0%
+  age, s: 5% under 0.5, 25% under 3.7, 50% under 10.6, 75% under 16.1, 95% under 24.2; from before the pressure 45%
+  emptiest first: 25% of the spans hold 7 MiB of chunks, 50% of the spans hold 16 MiB of chunks, 75% of the spans hold 33 MiB of chunks
+
+Traced allocations, and where the chunk came from:
+  0 to 15 s: 12067, 99.2% from magazines; 10227 pages, each used 1.2 times, for 9.40 s (median)
+  24 to 33 s: 9750, 68.3% from magazines; 1383 pages, each used 7.0 times, for 0.03 s (median)
+  39 to 46 s: 6607, 36.2% from magazines; 565 pages, each used 11.7 times, for 0.03 s (median)

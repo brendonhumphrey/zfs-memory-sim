@@ -350,6 +350,38 @@ One setting for how long memory waits in the magazines, one for what stays stuck
   that's a cost it's a small one, and two runs can't show it.
 - The same limits as above: one load, short runs, one Intel Mac.
 
+### With small files
+
+`mac/pressure.sh` with `FILES=300000` uses 300,000 files of 512 bytes to 64K instead
+(`mac/files.c`): four threads read, `stat()`, rewrite and remake them, four times in five
+in the busy fifth. Three runs each, in turn, every one starting with at least 2,100 MiB
+in the ARC (`tools/small.py`). 14 GB of pressure:
+
+| | stock: 15 s, off | 5 s, off | 5 s, on |
+|---|---|---|---|
+| least left in the private map | 884, 754, 759 MiB | 799, 860, 816 | 436, 548, 521 |
+| least held in all | 2,947, 3,006, 3,006 MiB | 2,875, 3,108, 3,060 | 2,586, 2,807, 2,771 |
+| swapped out | 15.8, 12.3, 16.0 GB | 17.1, 19.5, 16.5 | 15.0, 15.3, 13.8 |
+| operations a second while squeezed | 6,300, 5,859, 4,957 | 5,944, 5,655, 5,122 | 6,444, 5,563, 5,216 |
+
+- **The switch still frees more, but about 300 MiB, and it doesn't show in the swapping or
+  the speed.** With large files the two settings together halved the swapping.
+- Most of what's left isn't ABD memory. `dnode_t`, `zfs_znode_cache`, `dmu_buf_impl_t` and
+  the rest of `kmem_vnode` hold about 1.2 GB for the files the system has open or cached,
+  nearly all of it in use, and neither setting frees that.
+- **Here older blocks do hold spans.** With both settings on, 45% of the chunks in use just
+  after the reap were from before the pressure, against 1 to 2% with large files, and half
+  were over 10 s old. 91% were 4K blocks the ARC had written: likely metadata, though the
+  trace doesn't say. So grouping chunks by lifetime might help this load. That's one run; the
+  one at stock settings agrees (33%, 91%) but caught only 54 spans.
+- With no pressure the switch hardly acts: 0.1 to 0.5% of the freed chunks went to the slab,
+  much as with it off. No cost was seen, and none could be. Under pressure half of them did,
+  against 10 to 15%, with no loss of speed to be seen.
+- The Mac got slower from round to round, whatever the setting, so compare the figures in
+  the same place in each list. That's why the settings took turns.
+- A first round was thrown out: the ARC stays small after pressure, so its runs didn't start
+  alike.
+
 ## Trying a change
 
     git clone openzfs-fork ../mine       # or any checkout; edit it there

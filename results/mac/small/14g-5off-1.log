@@ -1,0 +1,10 @@
+kstat.spl.misc.spl_misc.kmem_reap_interval_ms: 15000 -> 5000
+ARC 1426 MiB
+ARC 1963 MiB
+ARC 2542 MiB
+1798615696.063,record
+1798615711.081,take
+1798615741.036,after
+1798615776.052,end
+mac/pressure.sh: line 1: 89793 Terminated: 15          "$here/record" > "$out/record.csv"
+mac/pressure.sh: line 1: 89794 Terminated: 15          "$here/hog" beat > "$out/beat.csv"

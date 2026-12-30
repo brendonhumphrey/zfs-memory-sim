@@ -5,7 +5,9 @@
 # MIB 0 takes nothing, to compare with.  NOIO=1: no ZFS IO, for the same reason.
 # REAP=1000 sets kmem_reap_interval_ms first, on a kext that has it
 # (patches/14-reap-interval.patch), and leaves it so.
-# Uses only /Volumes/spltest/load, which it makes and empties itself.
+# FILES=300000: use that many small files (mac/files.c) instead of large ones.
+# They're made the first time, in /Volumes/spltest/small.noindex, and kept.
+# Uses only that and /Volumes/spltest/load, which it makes and empties itself.
 set -e
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 [ -n "$AWAKE" ] || AWAKE=1 exec caffeinate -dimsu -t 3600 "$0" "$@"
@@ -25,14 +27,35 @@ pids=()
 stop() { [ ${#pids[@]} = 0 ] || kill -TERM "${pids[@]}" 2>/dev/null || true; pids=(); }
 trap stop EXIT
 
-for i in 1 2 3; do dd if=/dev/urandom of="$dir/big$i" bs=1m count=2048 2>/dev/null & w[i]=$!; done
-wait "${w[@]}"; sync
+if [ -n "$FILES" ]; then
+	small=/Volumes/spltest/small.noindex
+	if [ ! -e "$small/made-$FILES" ]; then
+		[ ! -e "$small" ] || { echo "$small is unfinished, or has another number of files"; exit 1; }
+		mkdir "$small"; "$here/files" make "$small" "$FILES"; touch "$small/made-$FILES"
+	fi
+fi
+big() { for i in 1 2 3; do dd if=/dev/urandom of="$dir/big$i" bs=1m count="$1" 2>/dev/null & w[i]=$!; done; wait "${w[@]}"; sync; }
+if [ -n "$FILES" ]; then
+	# The ARC stays small after an earlier run: writing large files makes it
+	# grow, and the small ones take their place.  Every run has to start alike.
+	for i in 1 2 3 4 5 6; do
+		big 1400; rm -f "$dir"/big*
+		"$here/files" warm "$small" "$FILES"; "$here/files" warm "$small" "$FILES"; sync
+		arc=$(($(sysctl -n kstat.zfs.misc.arcstats.size) >> 20)); echo "ARC $arc MiB" | tee -a "$out/warm.txt"
+		[ "$arc" -lt 2100 ] || break
+	done
+	[ "$arc" -ge 2100 ] || { echo "the ARC didn't fill"; exit 1; }
+else
+	big 2048
+fi
 kst > "$out/before.txt"
 [ -z "$trace" ] || { "$here/alloc.d" > "$out/alloc.txt" 2> "$out/alloc.err" & pids+=($!); sleep 6; }
 phase record
 "$here/record" > "$out/record.csv" & pids+=($!)
 "$here/hog" beat > "$out/beat.csv" & pids+=($!)
-if [ -z "$NOIO" ]; then
+if [ -n "$FILES" ]; then
+	"$here/files" run "$small" "$FILES" > "$out/files.csv" 2> "$out/files.err" & pids+=($!)
+elif [ -z "$NOIO" ]; then
 	# Each loop ends with its dd: killing the loop alone would leave it.
 	for i in 1 2; do
 		( trap 'kill $d 2>/dev/null; exit 0' TERM
